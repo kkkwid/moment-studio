@@ -95,3 +95,69 @@ test('390px 모바일 화면에서 폼, 비밀번호 표시, 테마 전환', asy
   await expect(page.getByRole('heading', { name: '회원가입', exact: true })).toBeVisible()
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390)
 })
+
+test('프로젝트에서 JPG와 PNG를 올리고 실제 MP4 미리보기와 다운로드', async ({ page }) => {
+  const adminLogin = process.env.MOMENT_BROWSER_ADMIN_LOGIN
+  const initial = process.env.MOMENT_BROWSER_ADMIN_PASSWORD
+  const changed = process.env.MOMENT_BROWSER_ADMIN_NEW_PASSWORD
+  if (!adminLogin || !initial) throw new Error('테스트 관리자 계정 환경변수가 필요합니다.')
+  await login(page, adminLogin, initial)
+  let outcome = page.getByRole('heading', { name: /반갑습니다\.|비밀번호 변경/ })
+  await expect(outcome.or(page.getByRole('alert'))).toBeVisible()
+  if (await page.getByRole('alert').isVisible()) {
+    if (!changed) throw new Error('변경된 테스트 비밀번호를 확인해 주세요.')
+    await login(page, adminLogin, changed)
+    outcome = page.getByRole('heading', { name: /반갑습니다\.|비밀번호 변경/ })
+    await expect(outcome).toBeVisible()
+  }
+  if (new URL(page.url()).pathname === '/change-password') {
+    if (!changed) throw new Error('초기 관리자 비밀번호 변경에 사용할 테스트 값이 필요합니다.')
+    await page.getByLabel('현재 비밀번호', { exact: true }).fill(initial)
+    await page.getByLabel('새 비밀번호', { exact: true }).fill(changed)
+    await page.getByLabel('새 비밀번호 확인', { exact: true }).fill(changed)
+    await page.getByRole('button', { name: '비밀번호 변경', exact: true }).click()
+    await expect(page).toHaveURL(/\/login$/)
+    await login(page, adminLogin, changed)
+  }
+
+  const title = 'MP4 테스트 ' + randomBytes(5).toString('hex')
+  await page.getByRole('link', { name: '프로젝트', exact: true }).click()
+  await page.getByLabel('새 프로젝트 이름').fill(title)
+  await page.getByRole('button', { name: '프로젝트 만들기' }).click()
+  await expect(page.getByRole('heading', { name: title, exact: true })).toBeVisible()
+
+  const pictures = await page.evaluate(() => {
+    const canvas = document.createElement('canvas')
+    canvas.width = 160
+    canvas.height = 100
+    const context = canvas.getContext('2d')!
+    context.fillStyle = '#dd4422'
+    context.fillRect(0, 0, 160, 100)
+    const jpg = canvas.toDataURL('image/jpeg').split(',')[1]
+    context.fillStyle = '#2244dd'
+    context.fillRect(0, 0, 160, 100)
+    return [jpg, canvas.toDataURL('image/png').split(',')[1]]
+  })
+  await page.getByLabel('사진 선택').setInputFiles([
+    { name: 'sunset.jpg', mimeType: 'image/jpeg', buffer: Buffer.from(pictures[0], 'base64') },
+    { name: 'ocean.png', mimeType: 'image/png', buffer: Buffer.from(pictures[1], 'base64') },
+  ])
+  await expect(page.getByText('sunset.jpg', { exact: true })).toBeVisible()
+  await expect(page.getByText('ocean.png', { exact: true })).toBeVisible()
+  await page.getByLabel('화면 비율').selectOption('PORTRAIT')
+  await page.getByLabel('영상 길이 (초)').fill('4')
+  await page.getByRole('button', { name: '영상 생성' }).click()
+  await expect(page.getByText('생성 완료', { exact: true })).toBeVisible({ timeout: 30_000 })
+
+  const playing = page.waitForResponse((response) => new URL(response.url()).pathname.endsWith('/preview'))
+  await page.getByRole('button', { name: '미리보기', exact: true }).click()
+  const preview = await playing
+  expect([200, 206]).toContain(preview.status())
+  expect(preview.headers()['content-type']).toBe('video/mp4')
+  await expect(page.locator('video[controls]')).toBeVisible()
+  const receiving = page.waitForEvent('download')
+  await page.getByRole('button', { name: 'MP4 다운로드' }).click()
+  const download = await receiving
+  expect(download.suggestedFilename()).toMatch(/^moment-.*\.mp4$/)
+  expect(await download.failure()).toBeNull()
+})

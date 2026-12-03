@@ -126,6 +126,7 @@ function MemberDialog({ initial, accountId, close }: { initial: Account; account
       <div><dt>최근 로그인</dt><dd>{dateText(member.lastLoginAt)}</dd></div></dl>
     <form onSubmit={submit}>
       <div className="member-actions">
+        <Link className="button outline" to={'/admin/quotas/' + member.id}>영상 이용 한도</Link>
         {transitions[member.status].map((status) => <button key={status} type="button" disabled={save.isPending}
           aria-pressed={!editRoles && action === status} className="button outline" onClick={() => {
             save.reset(); setMessage(''); setReason(''); setEditRoles(false); setAction(status)
