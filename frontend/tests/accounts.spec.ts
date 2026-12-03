@@ -1,0 +1,97 @@
+import { expect, test } from '@playwright/test'
+import type { Page } from '@playwright/test'
+import { randomBytes } from 'node:crypto'
+
+async function login(page: Page, loginId: string, password: string) {
+  await page.goto('/login')
+  await page.getByLabel('아이디', { exact: true }).fill(loginId)
+  await page.getByLabel('비밀번호', { exact: true }).fill(password)
+  await page.getByRole('button', { name: '로그인', exact: true }).click()
+}
+
+test('가입 → 승인 대기 → 관리자 승인 → 로그인과 즉시 정지', async ({ baseURL, browser, page }) => {
+  const adminLogin = process.env.MOMENT_BROWSER_ADMIN_LOGIN
+  const adminPassword = process.env.MOMENT_BROWSER_ADMIN_PASSWORD
+  if (!adminLogin || !adminPassword) throw new Error('테스트 관리자 계정 환경변수가 필요합니다.')
+
+  const member = 'e2e-' + randomBytes(5).toString('hex')
+  const password = randomBytes(18).toString('hex')
+  await page.goto('/signup')
+  await page.getByLabel('아이디', { exact: true }).fill(member)
+  await page.getByRole('button', { name: '중복 확인' }).first().click()
+  await expect(page.getByText('사용 가능', { exact: true })).toBeVisible()
+  await page.getByLabel('이름', { exact: true }).fill('브라우저 테스트')
+  await page.getByLabel('이메일', { exact: true }).fill(member + '@example.test')
+  await page.getByLabel('비밀번호', { exact: true }).fill(password)
+  await page.getByLabel('비밀번호 확인', { exact: true }).fill(password)
+  await page.getByRole('checkbox', { name: /이용약관/ }).check()
+  await page.getByRole('checkbox', { name: /개인정보/ }).check()
+  await page.getByRole('button', { name: '가입 신청' }).click()
+  await expect(page.getByRole('status')).toHaveText(/회원가입이 완료되었습니다/)
+  await login(page, member, password)
+  await expect(page.getByRole('alert')).toHaveText('관리자 승인 대기 중입니다.')
+
+  const other = await browser.newContext({ baseURL })
+  try {
+    const admin = await other.newPage()
+    await login(admin, adminLogin, adminPassword)
+    await expect(admin).toHaveURL(/\/(?:change-password)?$/)
+    if (new URL(admin.url()).pathname === '/change-password') {
+      const later = process.env.MOMENT_BROWSER_ADMIN_NEW_PASSWORD
+      if (!later) throw new Error('초기 관리자 비밀번호 변경에 사용할 테스트 값이 필요합니다.')
+      await admin.getByLabel('현재 비밀번호', { exact: true }).fill(adminPassword)
+      await admin.getByLabel('새 비밀번호', { exact: true }).fill(later)
+      await admin.getByLabel('새 비밀번호 확인', { exact: true }).fill(later)
+      await admin.getByRole('button', { name: '비밀번호 변경', exact: true }).click()
+      await expect(admin).toHaveURL(/\/login$/)
+      await login(admin, adminLogin, later)
+    }
+
+    await admin.getByRole('link', { name: '관리자', exact: true }).click()
+    await admin.getByRole('link', { name: '회원 관리', exact: true }).click()
+    await admin.getByRole('textbox', { name: '회원 검색' }).fill(member)
+    await admin.getByRole('button', { name: '검색', exact: true }).click()
+    await admin.getByRole('button', { name: member + ' 관리' }).click()
+    const dialog = admin.getByRole('dialog')
+    await dialog.getByRole('button', { name: '승인', exact: true }).click()
+    await dialog.getByRole('button', { name: '변경 저장' }).click()
+    await expect(dialog.getByRole('status')).toHaveText('회원 정보가 업데이트되었습니다.')
+
+    await login(page, member, password)
+    await expect(page.getByRole('heading', { name: '브라우저 테스트님, 반갑습니다.' })).toBeVisible()
+    await expect(page.getByRole('link', { name: '관리자', exact: true })).toHaveCount(0)
+    await page.reload()
+    await expect(page.getByRole('heading', { name: '브라우저 테스트님, 반갑습니다.' })).toBeVisible()
+
+    await dialog.getByRole('button', { name: '이용 정지', exact: true }).click()
+    await dialog.getByRole('textbox', { name: '처리 사유' }).fill('브라우저 테스트로 상태 변경')
+    await dialog.getByRole('button', { name: '변경 저장' }).click()
+    await expect(dialog.getByRole('status')).toHaveText('회원 정보가 업데이트되었습니다.')
+    await expect(dialog.getByText('승인 완료 → 이용 정지')).toBeVisible()
+
+    await page.reload()
+    await expect(page.getByRole('heading', { name: '로그인', exact: true })).toBeVisible()
+    await login(page, member, password)
+    await expect(page.getByRole('alert')).toHaveText('이용이 정지된 계정입니다.')
+
+    await admin.getByRole('button', { name: '닫기' }).click()
+    await admin.getByRole('button', { name: '로그아웃' }).click()
+    await expect(admin.getByRole('heading', { name: '로그인', exact: true })).toBeVisible()
+  } finally {
+    await other.close()
+  }
+})
+
+test('390px 모바일 화면에서 폼, 비밀번호 표시, 테마 전환', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto('/login')
+  await expect(page.getByRole('heading', { name: '로그인', exact: true })).toBeVisible()
+  const password = page.getByLabel('비밀번호', { exact: true })
+  await page.getByRole('button', { name: '비밀번호 표시' }).click()
+  await expect(password).toHaveAttribute('type', 'text')
+  await page.getByRole('button', { name: '라이트 모드' }).click()
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
+  await page.getByRole('link', { name: '회원가입', exact: true }).click()
+  await expect(page.getByRole('heading', { name: '회원가입', exact: true })).toBeVisible()
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390)
+})
