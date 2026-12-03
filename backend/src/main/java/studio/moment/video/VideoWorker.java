@@ -82,11 +82,11 @@ class VideoWorker {
     private void render(Work work) {
         try {
             var photos = jdbc.query("""
-                    select m.id from tb_project_photo m join tb_video_job j on j.project_id = m.project_id
+                    select m.id, m.format from tb_project_photo m join tb_video_job j on j.project_id = m.project_id
                     where j.id = ? and m.removed_at is null and not m.file_deleted
                         and m.created_at <= j.created_at and m.expires_at > j.created_at
                     order by m.sequence
-                    """, (row, n) -> row.getObject(1, UUID.class), work.id());
+                    """, (row, n) -> new PhotoRenderer.Source(row.getObject(1, UUID.class), row.getString(2)), work.id());
             if (photos.size() != work.count()) throw new ApiError(422, "PHOTO_UNAVAILABLE", "원본 사진을 찾을 수 없습니다.");
             var result = renderer.render(work.id(), work.seconds(), work.aspect(), photos, count -> {
                 int active = jdbc.update("update tb_video_job set processed_photos = ? where id = ? and status = 'RENDERING'",

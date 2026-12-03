@@ -18,13 +18,14 @@ import studio.moment.user.AccountRepository;
 
 @Service
 class MediaService {
-    record Photo(UUID id, String label, long bytes, String format, Instant expiresAt) {}
+    record Photo(UUID id, String label, long bytes, String format, Integer durationMs, boolean audio, Instant expiresAt) {}
     record Usage(long count, long bytes) {}
     record Page(List<Photo> items, boolean hasMore, Usage usage) {}
     private record Cleanup(UUID id, UUID owner, UUID project) {}
 
     private static final RowMapper<Photo> PHOTO = (row, index) -> new Photo(row.getObject("id", UUID.class),
-            row.getString("label"), row.getLong("bytes"), row.getString("format"), row.getTimestamp("expires_at").toInstant());
+            row.getString("label"), row.getLong("bytes"), row.getString("format"), row.getObject("duration_ms", Integer.class),
+            row.getBoolean("audio"), row.getTimestamp("expires_at").toInstant());
 
     private final JdbcTemplate jdbc;
     private final ProjectService projects;
@@ -49,7 +50,7 @@ class MediaService {
         if (page < 0) throw ApiError.invalid("페이지 번호를 확인해 주세요.");
         projects.get(owner, project);
         var rows = jdbc.query("""
-                select id, label, bytes, format, expires_at from tb_project_photo
+                select id, label, bytes, format, duration_ms, audio, expires_at from tb_project_photo
                 where project_id = ? and removed_at is null and expires_at > now() order by sequence
                 limit 51 offset ?
                 """, PHOTO, project, 50L * page);
@@ -98,9 +99,9 @@ class MediaService {
         UUID id = UUID.randomUUID();
         var expiry = storage.expiry();
         jdbc.update("""
-                insert into tb_project_photo(id, project_id, label, bytes, sha256, format, expires_at)
-                values (?, ?, ?, ?, ?, ?, ?)
-                """, id, project, label, staged.bytes(), staged.digest(), staged.format(), Timestamp.from(expiry));
+                insert into tb_project_photo(id, project_id, label, bytes, sha256, format, duration_ms, audio, expires_at)
+                values (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """, id, project, label, staged.bytes(), staged.digest(), staged.media().format(), staged.media().durationMs(), staged.media().audio(), Timestamp.from(expiry));
         projects.touch(project);
         var path = storage.photo(id);
         storage.move(staged.path(), path);
@@ -110,7 +111,7 @@ class MediaService {
                 if (status == STATUS_ROLLED_BACK) storage.discard(path);
             }
         });
-        return new Photo(id, label, staged.bytes(), staged.format(), expiry);
+        return new Photo(id, label, staged.bytes(), staged.media().format(), staged.media().durationMs(), staged.media().audio(), expiry);
     }
 
     @Transactional

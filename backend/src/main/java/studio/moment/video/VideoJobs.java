@@ -70,6 +70,12 @@ class VideoJobs {
         projects.get(owner, project);
         projects.requireIdle(project);
         var usage = media.projectUsage(project);
+        if (Boolean.TRUE.equals(jdbc.queryForObject("""
+                select exists(select 1 from tb_project_photo where project_id = ? and expires_at > now()
+                    and removed_at is null and duration_ms is not null)
+                """, Boolean.class, project))) {
+            throw ApiError.invalid("동영상이 있는 프로젝트는 장면 편집으로 생성해 주세요.");
+        }
         if (usage.count() == 0) throw ApiError.invalid("사진을 한 장 이상 등록해 주세요.");
         if (request.seconds() * 25L < usage.count()) {
             throw ApiError.invalid("모든 사진이 표시되도록 영상 길이를 늘려 주세요.");

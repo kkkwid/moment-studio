@@ -1,4 +1,4 @@
-name: PHASE 1 검증
+name: Moment Studio 검증
 on:
   pull_request:
   push:
@@ -9,7 +9,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: phase-one-${{ github.workflow }}-${{ github.ref }}
+  group: moment-studio-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -35,9 +35,9 @@ jobs:
           cache-dependency-path: frontend/package-lock.json
       - name: FFmpeg 확인
         run: |
-          if ! command -v ffmpeg || ! command -v ffprobe; then
+          if ! command -v ffmpeg || ! command -v ffprobe || ! command -v heif-convert || ! test -f /usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc; then
             sudo apt-get update
-            sudo apt-get install -y ffmpeg
+            sudo apt-get install -y ffmpeg libheif-examples fonts-noto-cjk
           fi
       - name: 백엔드 및 PostgreSQL 통합 테스트
         working-directory: backend

@@ -333,6 +333,39 @@ class AuthenticationTest {
     }
 
     @Test
+    void inspectsHeicAndMoviesUsingTheirContents() throws Exception {
+        String login = newLogin();
+        approved(login);
+        String token = signIn(login, USER_PASSWORD).access();
+        String project = body(expect(request("POST", "/projects", Map.of("title", "혼합 원본"), token, null, false), 201))
+                .path("id").asText();
+        String path = "/projects/" + project + "/media";
+        try (var fixture = getClass().getResourceAsStream("/fixtures/still.heic")) {
+            var heic = body(expect(http.send(upload(path, fixture.readAllBytes(), token), HttpResponse.BodyHandlers.ofString()), 201));
+            assertThat(heic.path("format").asText()).isEqualTo("heic");
+            assertThat(heic.path("durationMs").isNull()).isTrue();
+        }
+        for (var format : List.of("mp4", "mov")) {
+            var video = body(expect(http.send(upload(path, movie(format), token), HttpResponse.BodyHandlers.ofString()), 201));
+            assertThat(video.path("format").asText()).isEqualTo(format);
+            assertThat(video.path("durationMs").asInt()).isEqualTo(2000);
+            assertThat(video.path("audio").asBoolean()).isTrue();
+        }
+    }
+
+    private static byte[] movie(String format) throws Exception {
+        var file = java.nio.file.Files.createTempFile(TEST_STORAGE, "source-", "." + format);
+        var process = new ProcessBuilder("ffmpeg", "-nostdin", "-loglevel", "error", "-y",
+                "-f", "lavfi", "-i", "color=c=blue:size=160x120:rate=30",
+                "-f", "lavfi", "-i", "sine=frequency=420:sample_rate=48000",
+                "-t", "2", "-c:v", "libx264", "-threads", "2", "-c:a", "aac", file.toString())
+                .redirectError(ProcessBuilder.Redirect.DISCARD).start();
+        assertThat(process.waitFor(10, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+        assertThat(process.exitValue()).isZero();
+        return java.nio.file.Files.readAllBytes(file);
+    }
+
+    @Test
     void rendersTwoPhotosToAnOwnedStreamableMp4() throws Exception {
         String login = newLogin();
         String member = approved(login);
