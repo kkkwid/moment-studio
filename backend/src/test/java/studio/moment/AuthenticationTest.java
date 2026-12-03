@@ -257,6 +257,34 @@ class AuthenticationTest {
         assertThat(denied.headers().firstValue("Access-Control-Allow-Origin")).isEmpty();
     }
 
+    @Test
+    void isolatesProjectsAndResolvesMemberPolicyBeforeDefaults() throws Exception {
+        String login = newLogin();
+        String memberId = approved(login);
+        String bearer = signIn(login, USER_PASSWORD).access();
+        var initial = body(expect(request("GET", "/users/me/policy", null, bearer, null, false), 200));
+        assertThat(initial.path("limits").path("maxFiles").asInt()).isEqualTo(50);
+        expect(request("PUT", "/admin/users/" + memberId + "/quota", Map.of("maxFiles", 3), bearer, null, false), 403);
+        expect(request("PUT", "/admin/users/" + memberId + "/quota", Map.of("maxFiles", 3), admin.access(), null, false), 200);
+        var policy = body(expect(request("GET", "/users/me/policy", null, bearer, null, false), 200));
+        assertThat(policy.path("limits").path("maxFiles").asInt()).isEqualTo(3);
+        assertThat(policy.path("limits").path("maxDurationSeconds").asInt()).isEqualTo(60);
+        var administratorPolicy = body(expect(request("GET", "/users/me/policy", null, admin.access(), null, false), 200));
+        assertThat(administratorPolicy.path("administratorExemption").asBoolean()).isTrue();
+        assertThat(administratorPolicy.path("limits").isNull()).isTrue();
+
+        var project = body(expect(request("POST", "/projects", Map.of("title", " 첫 프로젝트 "), bearer, null, false), 201));
+        assertThat(project.path("title").asText()).isEqualTo("첫 프로젝트");
+        String path = "/projects/" + project.path("id").asText();
+        expect(request("GET", path, null, admin.access(), null, false), 404);
+        expect(request("DELETE", path, null, admin.access(), null, false), 404);
+        expect(request("PATCH", path, Map.of("title", "변경"), bearer, null, false), 200);
+        var list = body(expect(request("GET", "/projects", null, bearer, null, false), 200));
+        assertThat(list.path("items").get(0).path("title").asText()).isEqualTo("변경");
+        expect(request("DELETE", path, null, bearer, null, false), 204);
+        expect(request("GET", path, null, bearer, null, false), 404);
+    }
+
     private String approved(String login) throws Exception {
         expect(request("POST", "/auth/signup", signup(login), null, null, true), 201);
         String id = find(login).path("id").asText();
