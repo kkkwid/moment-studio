@@ -62,6 +62,14 @@ class ProjectService {
                 """, PROJECT, title.strip(), id);
     }
 
+    void requireIdle(UUID id) {
+        if (Boolean.TRUE.equals(jdbc.queryForObject("""
+                select exists(select 1 from tb_video_job where project_id = ? and status in ('QUEUED','RENDERING'))
+                """, Boolean.class, id))) {
+            throw new ApiError(409, "PROJECT_BUSY", "영상 생성 중에는 사진이나 프로젝트를 삭제·수정할 수 없습니다.");
+        }
+    }
+
     void touch(UUID id) {
         jdbc.update("update tb_video_project set updated_at = now() where id = ?", id);
     }
@@ -70,6 +78,7 @@ class ProjectService {
     public void delete(UUID owner, UUID id) {
         quota.lockPolicy(owner);
         get(owner, id);
+        requireIdle(id);
         jdbc.update("update tb_video_project set deleted_at = now() where id = ?", id);
     }
 }

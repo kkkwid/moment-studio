@@ -21,7 +21,7 @@ class MediaService {
     record Photo(UUID id, String label, long bytes, String format, Instant expiresAt) {}
     record Usage(long count, long bytes) {}
     record Page(List<Photo> items, boolean hasMore, Usage usage) {}
-    private record Cleanup(UUID id, UUID owner) {}
+    private record Cleanup(UUID id, UUID owner, UUID project) {}
 
     private static final RowMapper<Photo> PHOTO = (row, index) -> new Photo(row.getObject("id", UUID.class),
             row.getString("label"), row.getLong("bytes"), row.getString("format"), row.getTimestamp("expires_at").toInstant());
@@ -75,6 +75,7 @@ class MediaService {
     private Photo admit(UUID owner, UUID project, String label, VideoStorage.Staged staged) {
         var policy = quota.lockPolicy(owner);
         projects.get(owner, project);
+        projects.requireIdle(project);
         var usage = projectUsage(project);
         var duplicate = jdbc.queryForObject("""
                 select exists (select 1 from tb_project_photo where project_id = ? and sha256 = ?
@@ -116,6 +117,7 @@ class MediaService {
     public void remove(UUID owner, UUID project, UUID photo) {
         quota.lockPolicy(owner);
         projects.get(owner, project);
+        projects.requireIdle(project);
         if (jdbc.update("""
                 update tb_project_photo set removed_at = now()
                 where project_id = ? and id = ? and removed_at is null and expires_at > now()
@@ -125,12 +127,18 @@ class MediaService {
 
     long ownerBytes(UUID owner) {
         return jdbc.queryForObject("""
-                select coalesce(sum(m.bytes), 0) from tb_project_photo m join tb_video_project p on p.id = m.project_id
-                where p.owner_id = ? and p.deleted_at is null and m.removed_at is null and m.expires_at > now()
-                """, Long.class, owner);
+                select coalesce(sum(bytes), 0) from (
+                    select m.bytes from tb_project_photo m join tb_video_project p on p.id = m.project_id
+                    where p.owner_id = ? and p.deleted_at is null and m.removed_at is null and m.expires_at > now()
+                    union all
+                    select o.bytes from tb_video_output o join tb_video_job j on j.id = o.id
+                    join tb_video_project p on p.id = j.project_id
+                    where p.owner_id = ? and p.deleted_at is null and o.deleted_at is null and o.expires_at > now()
+                ) usage
+                """, Long.class, owner, owner);
     }
 
-    private Usage projectUsage(UUID project) {
+    Usage projectUsage(UUID project) {
         return jdbc.queryForObject("""
                 select count(*), coalesce(sum(bytes), 0) from tb_project_photo
                 where project_id = ? and removed_at is null and expires_at > now()
@@ -140,14 +148,18 @@ class MediaService {
     @Scheduled(fixedDelay = 60_000)
     void purgeExpired() {
         var entries = jdbc.query("""
-                select m.id, p.owner_id from tb_project_photo m join tb_video_project p on p.id = m.project_id
+                select m.id, p.owner_id, p.id from tb_project_photo m join tb_video_project p on p.id = m.project_id
                 where not m.file_deleted and (m.expires_at <= now() or m.removed_at is not null or p.deleted_at is not null)
+                  and not exists(select 1 from tb_video_job j where j.project_id = p.id and j.status in ('QUEUED','RENDERING'))
                 order by m.expires_at limit 200
-                """, (row, index) -> new Cleanup(row.getObject(1, UUID.class), row.getObject(2, UUID.class)));
+                """, (row, index) -> new Cleanup(row.getObject(1, UUID.class), row.getObject(2, UUID.class), row.getObject(3, UUID.class)));
         for (var entry : entries) {
             transactions.executeWithoutResult(status -> {
                 accounts.lockById(entry.owner());
-                if (storage.discard(storage.photo(entry.id()))) {
+                var queued = jdbc.queryForObject("""
+                        select exists(select 1 from tb_video_job where project_id = ? and status in ('QUEUED','RENDERING'))
+                        """, Boolean.class, entry.project());
+                if (!Boolean.TRUE.equals(queued) && storage.discard(storage.photo(entry.id()))) {
                     jdbc.update("update tb_project_photo set file_deleted = true where id = ?", entry.id());
                 }
             });

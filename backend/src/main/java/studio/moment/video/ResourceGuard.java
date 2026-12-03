@@ -1,5 +1,6 @@
 package studio.moment.video;
 
+import jakarta.validation.constraints.AssertTrue;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
 import java.io.IOException;
@@ -23,7 +24,13 @@ class ResourceGuard {
     @Validated
     @ConfigurationProperties("moment.video")
     record Settings(@NotNull Path storage, @Min(1) int minFreeDiskMb, @Min(1) int retentionHours,
-                    @NotNull String ffmpeg, @NotNull Duration renderTimeout) {}
+                    @NotNull String ffmpeg, @NotNull Duration renderTimeout) {
+        @AssertTrue(message = "Render timeout must be positive and no longer than one hour")
+        public boolean isRenderTimeoutValid() {
+            return renderTimeout != null && !renderTimeout.isNegative() && !renderTimeout.isZero()
+                    && renderTimeout.compareTo(Duration.ofHours(1)) <= 0;
+        }
+    }
 
     private final Settings settings;
     private final Semaphore uploads = new Semaphore(UPLOAD_SLOTS);

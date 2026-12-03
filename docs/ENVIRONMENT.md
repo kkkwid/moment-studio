@@ -23,3 +23,15 @@
 AI, 사용량 제한, 저장소, FFmpeg 제어용 환경변수는 사용 기능을 구현할 때 활성화한다. 브라우저에 전달되는 설정은 공개 정보로 취급한다. [전체 설정 계획](REQUIREMENTS.md#31-환경변수-및-secret-관리)
 
 별도 Vite 개발을 할 때는 테스트용 PostgreSQL과 `DB_URL`, `DB_USERNAME`, `DB_PASSWORD`, `JWT_SECRET`을 준비한다. 백엔드에 `SPRING_PROFILES_ACTIVE=local`, `SERVER_ADDRESS=127.0.0.1`, `CORS_ALLOWED_ORIGINS=http://localhost:3000,http://127.0.0.1:3000`을 주입하고 `cd backend && ./mvnw spring-boot:run`으로 실행한다. 프런트엔드는 `cd frontend && npm ci && npm run dev`로 실행한다.
+
+## PHASE 2 영상 환경변수
+
+| 환경변수 | 기본값 및 사용 |
+| --- | --- |
+| STORAGE_PATH | 백엔드 직접 실행 시 `storage`. Compose는 영구 볼륨 `/var/lib/moment` 사용 |
+| STORAGE_RETENTION_HOURS | `24`. 사진과 완성 MP4의 보관 시간 |
+| MIN_FREE_DISK_SPACE_MB | `512`. MiB 단위로 남겨야 할 디스크 여유 공간 |
+| FFMPEG_PATH | 직접 실행 시 `ffmpeg`. Compose는 이미지의 FFmpeg 사용 |
+| RENDER_TIMEOUT | `15m`. 사진 정규화와 인코딩 전체 시간 제한 |
+
+직접 통합 테스트를 실행할 컴퓨터에는 libx264를 포함한 FFmpeg와 FFprobe가 필요하다. 일반 회원 기본 한도와 회원별 예외는 관리자 화면에서 수정하며 DB에 보관한다.

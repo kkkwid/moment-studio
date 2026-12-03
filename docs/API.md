@@ -31,3 +31,32 @@
 ## 후속 API
 
 프로젝트·미디어·편집 계획·렌더·결과·관리 작업·이용량·설정·감사 로그·숏폼의 전체 경로와 동작은 [요구사항 §27](REQUIREMENTS.md#27-rest-api)을 따른다. 동작이 확정된 경로부터 응답 스키마와 권한 검증을 이 문서에 추가한다.
+
+## PHASE 2
+
+| 메서드 | 경로 | 성공 응답 |
+| --- | --- | --- |
+| GET | /projects?page=0 | 200 `{items,hasMore}`, 20개 단위 |
+| POST | /projects | `{title}` → 201 프로젝트 |
+| GET / PATCH | /projects/{id} | 200 프로젝트. PATCH 요청은 `{title}` |
+| DELETE | /projects/{id} | 204. 작업 중에는 409 |
+| GET | /projects/{id}/media?page=0 | 200 `{items,hasMore,usage:{count,bytes}}`, 50장 단위 |
+| POST | /projects/{id}/media?name=photo.jpg | `application/octet-stream` 본문 한 장 → 201 사진 |
+| DELETE | /projects/{id}/media/{photoId} | 204 |
+| POST | /projects/{id}/render | `{seconds,aspect}` → 202 작업 객체 |
+| GET | /projects/{id}/jobs | 200 최근 30개 작업 |
+| GET | /jobs/{id} | 200 작업 객체 |
+| POST | /jobs/{id}/cancel | 204 대기 취소 |
+| POST | /jobs/{id}/retry | 202 실패·취소 작업의 설정으로 재요청 |
+| POST | /videos/{id}/ticket | 204 및 경로 제한 HttpOnly 쿠키 |
+| GET | /videos/{id}/preview | 200 또는 206 MP4, HTTP Range 지원 |
+| GET | /videos/{id}/download | MP4 본문과 attachment 헤더 |
+| DELETE | /videos/{id} | 204 |
+| GET | /users/me/policy | 200 `{administratorExemption,limits}` |
+| GET | /users/me/usage | 200 `{storageBytes,dailyRenders,monthlyRenders}` |
+| GET / PUT | /admin/policies/video | 200 기본 한도 객체, ROLE_ADMIN |
+| GET / PUT | /admin/users/{id}/quota | 200 회원별 한도 객체, ROLE_ADMIN |
+
+프로젝트 필드는 `id,title,createdAt,updatedAt`이다. 사진은 `id,label,bytes,format,expiresAt`이며, 작업은 `id,projectId,status,seconds,aspect,createdAt,startedAt,finishedAt,errorCode,processedPhotos,totalPhotos,expiresAt`이다. 완료 MP4와 작업은 같은 ID를 사용한다. 비율은 `LANDSCAPE`, `PORTRAIT`, `SQUARE`를 지원한다.
+
+한도 필드는 `maxFiles,maxUploadBytes,maxDurationSeconds,dailyRenders,monthlyRenders,maxStorageBytes`이다. 회원별 설정의 `null`은 기본 정책 상속을 뜻한다. 관리자 본인의 정책 조회에서는 `administratorExemption=true`와 `limits=null`을 반환한다. 미리보기와 다운로드는 소유자 Bearer 토큰 또는 해당 파일용 쿠키를 사용한다. 다른 회원의 프로젝트·작업·영상은 404를 반환한다. 업로드도 Bearer 필수다. 한도 초과는 422, 파일 크기는 413, 파일 형식은 415, 업로드/렌더 슬롯 포화는 429, 저장 공간 확보 실패는 507이다.

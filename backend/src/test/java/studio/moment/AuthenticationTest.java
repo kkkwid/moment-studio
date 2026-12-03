@@ -309,9 +309,100 @@ class AuthenticationTest {
         expect(http.send(upload(path, photo(3), token), HttpResponse.BodyHandlers.ofString()), 201);
     }
 
+    @Test
+    void enforcesFiftyPhotosForMembersAndExemptsAdministrators() throws Exception {
+        String login = newLogin();
+        approved(login);
+        String member = signIn(login, USER_PASSWORD).access();
+        String memberProject = body(expect(request("POST", "/projects", Map.of("title", "일반 한도"), member, null, false), 201))
+                .path("id").asText();
+        String adminProject = body(expect(request("POST", "/projects", Map.of("title", "관리자 대량"), admin.access(), null, false), 201))
+                .path("id").asText();
+        String memberPath = "/projects/" + memberProject + "/media";
+        String adminPath = "/projects/" + adminProject + "/media";
+        for (int i = 1; i <= 51; i++) {
+            byte[] image = photo(i * 100003);
+            expect(http.send(upload(memberPath, image, member), HttpResponse.BodyHandlers.ofString()), i == 51 ? 422 : 201);
+            expect(http.send(upload(adminPath, image, admin.access()), HttpResponse.BodyHandlers.ofString()), 201);
+        }
+        var page = body(expect(request("GET", adminPath, null, admin.access(), null, false), 200));
+        assertThat(page.path("usage").path("count").asInt()).isEqualTo(51);
+        assertThat(page.path("hasMore").asBoolean()).isTrue();
+        assertThat(body(expect(request("GET", adminPath + "?page=1", null, admin.access(), null, false), 200))
+                .path("items").size()).isEqualTo(1);
+    }
+
+    @Test
+    void rendersTwoPhotosToAnOwnedStreamableMp4() throws Exception {
+        String login = newLogin();
+        String member = approved(login);
+        String token = signIn(login, USER_PASSWORD).access();
+        String project = body(expect(request("POST", "/projects", Map.of("title", "렌더 테스트"), token, null, false), 201))
+                .path("id").asText();
+        String base = "/projects/" + project;
+        var settings = Map.of("seconds", 4, "aspect", "PORTRAIT");
+        expect(request("POST", base + "/render", settings, token, null, false), 400);
+        for (int color : List.of(0xffdd6600, 0xff0066dd)) {
+            expect(http.send(upload(base + "/media", photo(color), token), HttpResponse.BodyHandlers.ofString()), 201);
+        }
+        expect(request("PUT", "/admin/users/" + member + "/quota", Map.of("maxDurationSeconds", 3, "dailyRenders", 1),
+                admin.access(), null, false), 200);
+        var constrained = body(expect(request("POST", base + "/render", settings, token, null, false), 422));
+        assertThat(constrained.path("code").asText()).isEqualTo("VIDEO_DURATION_LIMIT");
+        expect(request("PUT", "/admin/users/" + member + "/quota", Map.of("maxDurationSeconds", 4, "dailyRenders", 1),
+                admin.access(), null, false), 200);
+        var job = body(expect(request("POST", base + "/render", settings, token, null, false), 202));
+        String id = job.path("id").asText();
+        expect(request("GET", "/jobs/" + id, null, admin.access(), null, false), 404);
+        for (int attempts = 0; attempts < 80; attempts++) {
+            job = body(expect(request("GET", "/jobs/" + id, null, token, null, false), 200));
+            if (List.of("COMPLETED", "FAILED", "CANCELLED").contains(job.path("status").asText())) break;
+            Thread.sleep(250);
+        }
+        assertThat(job.path("status").asText()).as("job error: %s", job.path("errorCode").asText()).isEqualTo("COMPLETED");
+        assertThat(job.path("processedPhotos").asInt()).isEqualTo(2);
+        var over = body(expect(request("POST", base + "/render", settings, token, null, false), 422));
+        assertThat(over.path("code").asText()).isEqualTo("VIDEO_RENDER_LIMIT");
+        String video = "/videos/" + id;
+        expect(request("GET", video + "/preview", null, null, null, false), 401);
+        expect(request("POST", video + "/ticket", null, admin.access(), null, false), 404);
+        var ticket = expect(request("POST", video + "/ticket", null, token, null, false), 204);
+        var ticketValue = cookie(ticket, "moment_video");
+        var ranged = http.send(HttpRequest.newBuilder(uri(video + "/preview")).header("Cookie", ticketValue)
+                .header("Range", "bytes=0-63").GET().build(), HttpResponse.BodyHandlers.ofByteArray());
+        assertThat(ranged.statusCode()).isEqualTo(206);
+        assertThat(ranged.body()).hasSize(64);
+        var download = http.send(HttpRequest.newBuilder(uri(video + "/download")).header("Cookie", ticketValue)
+                .GET().build(), HttpResponse.BodyHandlers.ofByteArray());
+        assertThat(download.statusCode()).isEqualTo(200);
+        assertThat(download.headers().firstValue("Content-Disposition").orElseThrow()).startsWith("attachment");
+        var file = java.nio.file.Files.createTempFile(TEST_STORAGE, "download-", ".mp4");
+        java.nio.file.Files.write(file, download.body());
+        var ffprobe = new ProcessBuilder("ffprobe", "-v", "error", "-show_entries",
+                "stream=codec_name,width,height,nb_frames:format=duration", "-of", "json", file.toString())
+                .redirectErrorStream(true).start();
+        assertThat(ffprobe.waitFor(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+        assertThat(ffprobe.exitValue()).isZero();
+        var metadata = json.readTree(ffprobe.getInputStream().readAllBytes());
+        var stream = metadata.path("streams").get(0);
+        assertThat(stream.path("codec_name").asText()).isEqualTo("h264");
+        assertThat(stream.path("width").asInt()).isEqualTo(720);
+        assertThat(stream.path("height").asInt()).isEqualTo(1280);
+        assertThat(stream.path("nb_frames").asInt()).isEqualTo(100);
+        assertThat(metadata.path("format").path("duration").asDouble()).isEqualTo(4.0);
+        status(member, "SUSPENDED", "영상 세션 검증", 200);
+        expect(request("GET", video + "/preview", null, null, ticketValue, false), 401);
+    }
+
     private static byte[] photo(int color) throws IOException {
         var image = new java.awt.image.BufferedImage(128, 96, java.awt.image.BufferedImage.TYPE_INT_RGB);
-        image.setRGB(0, 0, color);
+        var draw = image.createGraphics();
+        try {
+            draw.setColor(new java.awt.Color(color));
+            draw.fillRect(0, 0, 128, 96);
+        } finally {
+            draw.dispose();
+        }
         var bytes = new java.io.ByteArrayOutputStream();
         javax.imageio.ImageIO.write(image, "png", bytes);
         return bytes.toByteArray();

@@ -47,3 +47,18 @@ erDiagram
 ```
 
 `tb_music`은 승인된 음악 메타데이터를, `tb_app_setting`은 서비스 공통 설정을 담당한다. 프로젝트 및 미디어는 소유자와 연결한다. 중복 요청을 막는 작업 키와 쿼터 차감은 생성 요청과 동일한 트랜잭션에서 적용할 계획이다.
+
+## PHASE 2 마이그레이션
+
+```mermaid
+erDiagram
+    TB_USER ||--o{ TB_VIDEO_PROJECT : 소유
+    TB_USER ||--o| TB_VIDEO_QUOTA : 개별한도
+    TB_VIDEO_PROJECT ||--o{ TB_PROJECT_PHOTO : 등록
+    TB_VIDEO_PROJECT ||--o{ TB_VIDEO_JOB : 생성
+    TB_VIDEO_JOB ||--o| TB_VIDEO_OUTPUT : 완료
+    TB_VIDEO_OUTPUT ||--o{ TB_VIDEO_TICKET : 접근
+    TB_AUTH_SESSION ||--o{ TB_VIDEO_TICKET : 세션
+```
+
+V2–V4는 프로젝트, 단일 기본 정책(`tb_video_policy`), 회원별 한도, 사진, 작업, 결과 및 재생 티켓을 추가한다. 같은 회원의 업로드·렌더 접수·삭제·정책 변경은 회원 행 잠금으로 직렬화한다. 작업 테이블의 부분 유니크 인덱스는 프로젝트당 대기·생성 작업을 한 건으로 제한한다. 삭제한 프로젝트의 작업 이력을 유지해 이용 횟수 집계를 보존한다. 사진과 출력 파일 삭제는 보관 조건을 확인해 주기적으로 재시도한다.
