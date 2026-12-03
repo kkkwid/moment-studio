@@ -6,6 +6,7 @@ import { api, errorMessage, signOut } from './api'
 import type { Account } from './api'
 import { PasswordPage } from './AuthPages'
 import { ProjectRoute, ProjectsPage } from './Projects'
+import { EditorRoute } from './Editor'
 import { AccountVideoPolicy, AdminVideoPolicy } from './VideoPolicy'
 import { MembersPage } from './MembersPage'
 import { Brand, dateText, Notice, StatusPill, ThemeButton } from './ui'
@@ -46,12 +47,13 @@ export function Workspace({ account }: { account: Account }) {
           <div><h1>{account.name}님, 반갑습니다.</h1><p>Moment Studio에 오신 것을 환영합니다.</p></div>
         </section>
         <div className="link-cards">
-          <Link className="panel link-card" to="/projects"><Aperture /><div><h2>내 프로젝트</h2><p>사진을 등록하고 MP4를 만드세요.</p></div><ArrowDownRight size={19} /></Link>
+          <Link className="panel link-card" to="/projects"><Aperture /><div><h2>내 프로젝트</h2><p>사진과 동영상을 편집해 MP4를 만드세요.</p></div><ArrowDownRight size={19} /></Link>
           <Link className="panel link-card" to="/account"><UserRound /><div><h2>내 계정</h2><p>승인 상태와 계정 보안을 확인하세요.</p></div><ArrowDownRight size={19} /></Link>
           {administrator && <Link className="panel link-card" to="/admin"><ShieldCheck /><div><h2>관리자 대시보드</h2><p>가입 요청과 회원 상태를 관리하세요.</p></div><ArrowDownRight size={19} /></Link>}
         </div>
       </main>} />
       <Route path="/projects" element={<ProjectsPage accountId={account.id} />} />
+      <Route path="/projects/:id/edit" element={<EditorRoute accountId={account.id} />} />
       <Route path="/projects/:id" element={<ProjectRoute accountId={account.id} />} />
       <Route path="/account" element={<main className="workspace-main narrow">
         <div className="page-heading"><h1>내 계정</h1><StatusPill status={account.status} /></div>

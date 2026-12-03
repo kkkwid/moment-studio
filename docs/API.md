@@ -40,7 +40,7 @@
 | POST | /projects | `{title}` → 201 프로젝트 |
 | GET / PATCH | /projects/{id} | 200 프로젝트. PATCH 요청은 `{title}` |
 | DELETE | /projects/{id} | 204. 작업 중에는 409 |
-| GET | /projects/{id}/media?page=0 | 200 `{items,hasMore,usage:{count,bytes}}`, 50장 단위 |
+| GET | /projects/{id}/media?page=0 | 200 `{items,hasMore,usage:{count,bytes,videoCount}}`, 50장 단위 |
 | POST | /projects/{id}/media?name=photo.jpg | `application/octet-stream` 본문 한 장 → 201 사진 |
 | DELETE | /projects/{id}/media/{photoId} | 204 |
 | POST | /projects/{id}/render | `{seconds,aspect}` → 202 작업 객체 |

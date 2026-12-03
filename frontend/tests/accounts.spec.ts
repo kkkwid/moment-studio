@@ -1,6 +1,11 @@
 import { expect, test } from '@playwright/test'
 import type { Page } from '@playwright/test'
 import { randomBytes } from 'node:crypto'
+import { execFile } from 'node:child_process'
+import { mkdir } from 'node:fs/promises'
+import { dirname } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { promisify } from 'node:util'
 
 async function login(page: Page, loginId: string, password: string) {
   await page.goto('/login')
@@ -97,6 +102,51 @@ test('390px 모바일 화면에서 폼, 비밀번호 표시, 테마 전환', asy
 })
 
 test('프로젝트에서 JPG와 PNG를 올리고 실제 MP4 미리보기와 다운로드', async ({ page }) => {
+  await loginAdministrator(page)
+
+  const title = 'MP4 테스트 ' + randomBytes(5).toString('hex')
+  await page.getByRole('link', { name: '프로젝트', exact: true }).click()
+  await page.getByLabel('새 프로젝트 이름').fill(title)
+  await page.getByRole('button', { name: '프로젝트 만들기' }).click()
+  await expect(page.getByRole('heading', { name: title, exact: true })).toBeVisible()
+
+  const pictures = await page.evaluate(() => {
+    const canvas = document.createElement('canvas')
+    canvas.width = 160
+    canvas.height = 100
+    const context = canvas.getContext('2d')!
+    context.fillStyle = '#dd4422'
+    context.fillRect(0, 0, 160, 100)
+    const jpg = canvas.toDataURL('image/jpeg').split(',')[1]
+    context.fillStyle = '#2244dd'
+    context.fillRect(0, 0, 160, 100)
+    return [jpg, canvas.toDataURL('image/png').split(',')[1]]
+  })
+  await page.getByLabel('원본 선택').setInputFiles([
+    { name: 'sunset.jpg', mimeType: 'image/jpeg', buffer: Buffer.from(pictures[0], 'base64') },
+    { name: 'ocean.png', mimeType: 'image/png', buffer: Buffer.from(pictures[1], 'base64') },
+  ])
+  await expect(page.getByText('sunset.jpg', { exact: true })).toBeVisible()
+  await expect(page.getByText('ocean.png', { exact: true })).toBeVisible()
+  await page.getByLabel('화면 비율').selectOption('PORTRAIT')
+  await page.getByLabel('영상 길이 (초)').fill('4')
+  await page.getByRole('button', { name: '영상 생성' }).click()
+  await expect(page.getByText('생성 완료', { exact: true })).toBeVisible({ timeout: 30_000 })
+
+  const playing = page.waitForResponse((response) => new URL(response.url()).pathname.endsWith('/preview'))
+  await page.getByRole('button', { name: '미리보기', exact: true }).click()
+  const preview = await playing
+  expect([200, 206]).toContain(preview.status())
+  expect(preview.headers()['content-type']).toBe('video/mp4')
+  await expect(page.locator('video[controls]')).toBeVisible()
+  const receiving = page.waitForEvent('download')
+  await page.getByRole('button', { name: 'MP4 다운로드' }).click()
+  const download = await receiving
+  expect(download.suggestedFilename()).toMatch(/^moment-.*\.mp4$/)
+  expect(await download.failure()).toBeNull()
+})
+
+async function loginAdministrator(page: Page) {
   const adminLogin = process.env.MOMENT_BROWSER_ADMIN_LOGIN
   const initial = process.env.MOMENT_BROWSER_ADMIN_PASSWORD
   const changed = process.env.MOMENT_BROWSER_ADMIN_NEW_PASSWORD
@@ -119,45 +169,42 @@ test('프로젝트에서 JPG와 PNG를 올리고 실제 MP4 미리보기와 다�
     await expect(page).toHaveURL(/\/login$/)
     await login(page, adminLogin, changed)
   }
+}
 
-  const title = 'MP4 테스트 ' + randomBytes(5).toString('hex')
+test('HEIC·MOV를 장면으로 편집하고 저장한 설정으로 MP4 생성', async ({ page }, testInfo) => {
+  await loginAdministrator(page)
+  const title = '타임라인 ' + randomBytes(5).toString('hex')
   await page.getByRole('link', { name: '프로젝트', exact: true }).click()
   await page.getByLabel('새 프로젝트 이름').fill(title)
   await page.getByRole('button', { name: '프로젝트 만들기' }).click()
   await expect(page.getByRole('heading', { name: title, exact: true })).toBeVisible()
-
-  const pictures = await page.evaluate(() => {
-    const canvas = document.createElement('canvas')
-    canvas.width = 160
-    canvas.height = 100
-    const context = canvas.getContext('2d')!
-    context.fillStyle = '#dd4422'
-    context.fillRect(0, 0, 160, 100)
-    const jpg = canvas.toDataURL('image/jpeg').split(',')[1]
-    context.fillStyle = '#2244dd'
-    context.fillRect(0, 0, 160, 100)
-    return [jpg, canvas.toDataURL('image/png').split(',')[1]]
-  })
-  await page.getByLabel('사진 선택').setInputFiles([
-    { name: 'sunset.jpg', mimeType: 'image/jpeg', buffer: Buffer.from(pictures[0], 'base64') },
-    { name: 'ocean.png', mimeType: 'image/png', buffer: Buffer.from(pictures[1], 'base64') },
-  ])
-  await expect(page.getByText('sunset.jpg', { exact: true })).toBeVisible()
-  await expect(page.getByText('ocean.png', { exact: true })).toBeVisible()
+  const clip = testInfo.outputPath('source.mov')
+  await mkdir(dirname(clip), { recursive: true })
+  await promisify(execFile)('ffmpeg', ['-nostdin', '-loglevel', 'error', '-y',
+    '-f', 'lavfi', '-i', 'color=c=red:size=160x120:rate=30', '-t', '2',
+    '-c:v', 'libx264', '-threads', '2', clip])
+  const still = fileURLToPath(new URL('../../backend/src/test/resources/fixtures/still.heic', import.meta.url))
+  const picker = page.getByLabel('원본 선택')
+  await expect(picker).toBeEnabled()
+  await picker.setInputFiles([still, clip])
+  await expect(page.getByText('source.mov', { exact: true })).toBeVisible()
+  await page.getByRole('link', { name: '장면 편집', exact: true }).click()
+  await page.getByLabel('스타일 템플릿').selectOption('TRAVEL')
+  await page.getByRole('button', { name: '원본 모두 추가' }).click()
+  await page.getByRole('button', { name: '장면 2 위로' }).click()
+  await expect(page.getByLabel('장면 원본').first().locator('option:checked')).toHaveText('source.mov')
+  await page.getByLabel('장면 길이 (초)').first().fill('1')
+  await page.getByLabel('시작 위치 (초)').fill('0.5')
+  await page.getByLabel('자막').first().fill('여행 하이라이트')
   await page.getByLabel('화면 비율').selectOption('PORTRAIT')
-  await page.getByLabel('영상 길이 (초)').fill('4')
-  await page.getByRole('button', { name: '영상 생성' }).click()
+  await page.getByRole('button', { name: '편집 저장' }).click()
+  await expect(page.getByText('편집 내용을 저장했습니다.')).toBeVisible()
+  await page.reload()
+  await expect(page.getByLabel('자막').first()).toHaveValue('여행 하이라이트')
+  await expect(page.getByLabel('시작 위치 (초)')).toHaveValue('0.5')
+  await expect(page.getByLabel('배경음악', { exact: true })).toHaveValue('AMBIENT')
+  await page.getByRole('button', { name: '편집한 영상 생성' }).click()
   await expect(page.getByText('생성 완료', { exact: true })).toBeVisible({ timeout: 30_000 })
-
-  const playing = page.waitForResponse((response) => new URL(response.url()).pathname.endsWith('/preview'))
-  await page.getByRole('button', { name: '미리보기', exact: true }).click()
-  const preview = await playing
-  expect([200, 206]).toContain(preview.status())
-  expect(preview.headers()['content-type']).toBe('video/mp4')
-  await expect(page.locator('video[controls]')).toBeVisible()
-  const receiving = page.waitForEvent('download')
-  await page.getByRole('button', { name: 'MP4 다운로드' }).click()
-  const download = await receiving
-  expect(download.suggestedFilename()).toMatch(/^moment-.*\.mp4$/)
-  expect(await download.failure()).toBeNull()
+  await expect(page.getByText(/세로 9:16 · 2\.5초/)).toBeVisible()
+  await expect(page.getByRole('link', { name: '다시 편집' })).toBeVisible()
 })

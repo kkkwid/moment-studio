@@ -2,7 +2,7 @@
 
 AI 영상 편집 및 숏폼 자동 생성 플랫폼
 
-현재 **PHASE 2**에서는 가입·승인·로그인과 회원 관리에 더해 JPG·PNG 사진으로 MP4를 제작할 수 있습니다. AI 편집과 숏폼 생성은 후속 개발 범위입니다. [개발 현황](docs/TASKS.md)
+현재 **PHASE 3**에서는 JPG·PNG·HEIC·HEIF 사진과 MP4·MOV 동영상을 편집해 MP4를 제작할 수 있습니다. AI 편집과 숏폼 생성은 후속 개발 범위입니다. [개발 현황](docs/TASKS.md)
 
 ## 로컬 실행
 
@@ -17,7 +17,7 @@ Git, Docker Engine 또는 Docker Desktop, Docker Compose v2, OpenSSL이 필요�
 
 일반 회원은 가입을 신청합니다. 관리자가 **관리자 → 회원 관리**에서 해당 계정을 승인하면 회원이 다시 로그인할 수 있습니다. 상태 변경에는 이력이 남고 정지된 계정의 세션은 즉시 폐기됩니다.
 
-승인된 계정에서 **프로젝트 → 프로젝트 만들기**를 선택하고 JPG·PNG를 올립니다. 영상 길이와 비율을 정해 생성한 뒤 미리보기와 MP4 다운로드를 이용할 수 있습니다. 관리자는 **관리자 → 영상 이용 정책** 및 회원 관리 화면에서 한도를 설정합니다.
+승인된 계정에서 **프로젝트 → 프로젝트 만들기**를 선택하고 원본을 올립니다. **장면 편집**에서 순서, 길이, 동영상 구간, 자막, 음악 및 화면 스타일을 정할 수 있습니다. 생성 후 미리보기와 MP4 다운로드를 이용합니다. 관리자는 **관리자 → 영상 이용 정책** 및 회원 관리 화면에서 한도를 설정합니다.
 
 ```sh
 docker compose --env-file .env.local ps
@@ -27,7 +27,7 @@ docker compose --env-file .env.local logs -f backend
 
 ## 개발 및 테스트
 
-IDE 없이 Java 21 **JDK**와 Maven Wrapper, Node.js 24 LTS 및 npm을 사용합니다. Docker는 PostgreSQL 통합 테스트에 필요합니다. FFmpeg 및 FFprobe는 백엔드 이미지에 포함됩니다. 통합 테스트를 직접 실행할 경우에도 libx264를 지원하는 FFmpeg와 FFprobe가 필요합니다.
+IDE 없이 Java 21 **JDK**와 Maven Wrapper, Node.js 24 LTS 및 npm을 사용합니다. Docker는 PostgreSQL 통합 테스트에 필요합니다. FFmpeg 및 FFprobe는 백엔드 이미지에 포함됩니다. 통합 테스트를 직접 실행할 경우에도 libx264 및 drawtext를 지원하는 FFmpeg, FFprobe, heif-convert와 Noto Sans CJK 글꼴이 필요합니다.
 
 ```sh
 ./scripts/test.sh

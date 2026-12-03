@@ -216,3 +216,24 @@ td small { display: block; margin-top: 4px; }
   .project-layout { grid-template-columns: 1fr; }
   .workspace-header nav { flex-wrap: wrap; }
 }
+
+.editor-link { margin-top: 12px; }
+.editor-layout { display: grid; grid-template-columns: minmax(220px, .72fr) minmax(0, 1.6fr); gap: 16px; align-items: start; }
+.editor-options, .editor-timeline { display: grid; gap: 12px; }
+.editor-layout legend { color: var(--text); padding: 0 8px; font-size: 19px; font-weight: 720; }
+.editor-layout select, .editor-layout input, .editor-layout textarea {
+  width: 100%; min-height: 42px; min-width: 0; border: 1px solid var(--line); border-radius: 8px;
+  padding: 8px 10px; background: var(--input); color: var(--text);
+}
+.editor-summary { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
+.editor-summary strong { font-size: 21px; color: var(--accent-text); }
+.editor-summary span { color: var(--muted); font-size: 13px; }
+.editor-add { display: flex; align-items: end; flex-wrap: wrap; gap: 8px; }
+.editor-add label { flex: 1 1 170px; }
+.editor-scenes { display: grid; gap: 12px; min-width: 0; }
+.editor-scene { display: grid; gap: 10px; padding: 12px; border: 1px solid var(--line); border-radius: 10px; }
+.editor-scene-title, .editor-scene-title div, .editor-scene-title strong { display: flex; align-items: center; gap: 7px; }
+.editor-scene-title { justify-content: space-between; }
+.editor-scene-title svg { color: var(--accent-text); }
+.editor-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px; }
+@media (max-width: 730px) { .editor-layout { grid-template-columns: 1fr; } }
