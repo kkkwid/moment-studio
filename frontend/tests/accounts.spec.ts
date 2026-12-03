@@ -20,7 +20,7 @@ test('가입 → 승인 대기 → 관리자 승인 → 로그인과 즉시 정�
   if (!adminLogin || !adminPassword) throw new Error('테스트 관리자 계정 환경변수가 필요합니다.')
 
   const member = 'e2e-' + randomBytes(5).toString('hex')
-  const password = randomBytes(18).toString('hex')
+  const password = randomBytes(4).toString('hex')
   await page.goto('/signup')
   await page.getByLabel('아이디', { exact: true }).fill(member)
   await page.getByRole('button', { name: '중복 확인' }).first().click()

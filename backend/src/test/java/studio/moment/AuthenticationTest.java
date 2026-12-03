@@ -85,6 +85,31 @@ class AuthenticationTest {
     }
 
     @Test
+    void signupAndPasswordChangeRequireAtLeastEightCharacters() throws Exception {
+        String login = newLogin();
+        String initial = UUID.randomUUID().toString().substring(0, 8);
+        var fields = signup(login);
+        fields.put("password", initial.substring(0, 7));
+        fields.put("passwordConfirmation", initial.substring(0, 7));
+        expect(request("POST", "/auth/signup", fields, null, null, true), 400);
+        fields.put("password", initial);
+        fields.put("passwordConfirmation", initial);
+        expect(request("POST", "/auth/signup", fields, null, null, true), 201);
+        status(find(login).path("id").asText(), "APPROVED", "", 200);
+
+        var session = signIn(login, initial);
+        String replacement = "나의새비밀번호!";
+        var change = new java.util.HashMap<>(Map.of("currentPassword", initial,
+                "newPassword", replacement.substring(0, 7), "passwordConfirmation", replacement.substring(0, 7)));
+        expect(request("PATCH", "/users/me/password", change, session.access(), null, false), 400);
+        change.put("newPassword", replacement);
+        change.put("passwordConfirmation", replacement);
+        expect(request("PATCH", "/users/me/password", change, session.access(), null, false), 204);
+        expect(login(login, initial), 401);
+        signIn(login, replacement);
+    }
+
+    @Test
     void bootstrapDoesNotResetTheAdministratorAndListFiltersWork() throws Exception {
         initializeAdministrator.run(null);
         expect(login("phase1-admin", BOOTSTRAP), 401);
