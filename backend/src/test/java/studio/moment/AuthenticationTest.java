@@ -418,6 +418,45 @@ class AuthenticationTest {
     }
 
     @Test
+    void serviceSettingsControlRegistrationVideoIntakeAndNewFileRetention() throws Exception {
+        String endpoint = "/admin/service-settings";
+        String login = newLogin();
+        approved(login);
+        String member = signIn(login, USER_PASSWORD).access();
+        String base = project(member, "운영 설정");
+        storedSource(base, photo(0x112233), member);
+        expect(request("GET", endpoint, null, member, null, false), 403);
+        expect(request("GET", "/admin/audit", null, member, null, false), 403);
+        expect(request("GET", "/admin/video-overview", null, member, null, false), 403);
+        var original = body(expect(request("GET", endpoint, null, admin.access(), null, false), 200)).path("settings");
+        var replacement = new java.util.HashMap<>(Map.of("registrationOpen", false, "videoPaused", true,
+                "retentionHours", 2, "monthlyAiBudgetKrw", 15000, "notice", "점검 테스트"));
+        try {
+            expect(request("PUT", endpoint, replacement, admin.access(), null, false), 200);
+            var availability = body(expect(request("GET", "/service-status", null, null, null, false), 200));
+            assertThat(availability.path("notice").asText()).isEqualTo("점검 테스트");
+            assertThat(availability.has("monthlyAiBudgetKrw")).isFalse();
+            expect(request("POST", "/auth/signup", signup(newLogin()), null, null, true), 503);
+            expect(request("POST", base + "/render", Map.of("seconds", 2, "aspect", "PORTRAIT"), member, null, false), 503);
+            expect(http.send(upload(base + "/media", photo(0x445577), member), HttpResponse.BodyHandlers.ofString()), 503);
+
+            replacement.put("videoPaused", false);
+            expect(request("PUT", endpoint, replacement, admin.access(), null, false), 200);
+            var accepted = body(expect(http.send(upload(base + "/media", photo(0x445577), member),
+                    HttpResponse.BodyHandlers.ofString()), 201));
+            assertThat(Instant.parse(accepted.path("expiresAt").asText()))
+                    .isBetween(Instant.now().plusSeconds(7150), Instant.now().plusSeconds(7250));
+
+            var operations = body(expect(request("GET", "/admin/video-overview", null, admin.access(), null, false), 200));
+            assertThat(operations.path("storage").path("sourceBytes").asLong()).isPositive();
+            var audit = body(expect(request("GET", "/admin/audit", null, admin.access(), null, false), 200));
+            assertThat(audit.path("items").get(0).path("action").asText()).isEqualTo("SERVICE_SETTINGS_CHANGED");
+        } finally {
+            expect(request("PUT", endpoint, original, admin.access(), null, false), 200);
+        }
+    }
+
+    @Test
     void withdrawalRevokesEverySessionAndSchedulesProjectFilesForDeletion() throws Exception {
         String endpoint = "/users/me/withdraw";
         expect(request("POST", endpoint, Map.of("currentPassword", ADMIN_PASSWORD), admin.access(), null, false), 409);

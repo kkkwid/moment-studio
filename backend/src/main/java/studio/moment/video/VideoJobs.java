@@ -14,6 +14,7 @@ import org.springframework.jdbc.core.RowMapper;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import studio.moment.common.ApiError;
+import studio.moment.admin.ServiceSettings;
 
 @Service
 class VideoJobs {
@@ -43,6 +44,7 @@ class VideoJobs {
             """;
 
     private final JdbcTemplate jdbc;
+    private final ServiceSettings service;
     private final ProjectService projects;
     private final QuotaService quota;
     private final MediaService media;
@@ -50,8 +52,9 @@ class VideoJobs {
     private final EditPlans plans;
     private final ObjectMapper json;
 
-    VideoJobs(JdbcTemplate jdbc, ProjectService projects, QuotaService quota, MediaService media, ResourceGuard guard, EditPlans plans, ObjectMapper json) {
+    VideoJobs(JdbcTemplate jdbc, ProjectService projects, QuotaService quota, MediaService media, ResourceGuard guard, EditPlans plans, ObjectMapper json, ServiceSettings service) {
         this.jdbc = jdbc;
+        this.service = service;
         this.projects = projects;
         this.quota = quota;
         this.media = media;
@@ -200,6 +203,7 @@ class VideoJobs {
     }
 
     private void requireQueueCapacity(int count) {
+        service.requireVideoIntake();
         jdbc.execute("select pg_advisory_xact_lock(73610430)");
         Long pending = jdbc.queryForObject("select count(*) from tb_video_job where status in ('QUEUED','RENDERING')", Long.class);
         if (pending + count > 20) throw new ApiError(429, "RENDER_QUEUE_FULL", "영상 생성 대기열이 가득 찼습니다.");

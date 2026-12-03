@@ -16,6 +16,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import studio.moment.common.ApiError;
 import studio.moment.admin.AdminAccess;
+import studio.moment.admin.ServiceSettings;
 import studio.moment.config.SecuritySettings;
 import studio.moment.user.*;
 
@@ -30,22 +31,25 @@ public class AuthService {
     private final PasswordEncoder passwords;
     private final JwtTokens access;
     private final SecuritySettings settings;
+    private final ServiceSettings service;
     private final SecureRandom random = new SecureRandom();
     private final String dummyHash;
 
     public AuthService(AccountRepository accounts, SessionStore sessions, JdbcTemplate jdbc,
-                       PasswordEncoder passwords, JwtTokens access, SecuritySettings settings) {
+                       PasswordEncoder passwords, JwtTokens access, SecuritySettings settings, ServiceSettings service) {
         this.accounts = accounts;
         this.sessions = sessions;
         this.jdbc = jdbc;
         this.passwords = passwords;
         this.access = access;
         this.settings = settings;
+        this.service = service;
         this.dummyHash = passwords.encode(UUID.randomUUID().toString());
     }
 
     @Transactional
     public AccountStatus signup(AuthRequests.Signup request) {
+        service.requireRegistration();
         AccountInput.requirePassword(request.password());
         if (!request.password().equals(request.passwordConfirmation())) throw ApiError.invalid("비밀번호 확인이 일치하지 않습니다.");
         if (!AccountInput.TERMS_VERSION.equals(request.termsVersion())) throw ApiError.invalid("약관을 다시 확인해 주세요.");

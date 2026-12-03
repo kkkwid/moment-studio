@@ -8,6 +8,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import studio.moment.common.ApiError;
+import studio.moment.admin.AdminAccess;
 import studio.moment.user.AccountRepository;
 import studio.moment.user.AccountStatus;
 import studio.moment.user.Role;
@@ -39,10 +40,12 @@ class QuotaService {
 
     private final JdbcTemplate jdbc;
     private final AccountRepository accounts;
+    private final AdminAccess access;
 
-    QuotaService(JdbcTemplate jdbc, AccountRepository accounts) {
+    QuotaService(JdbcTemplate jdbc, AccountRepository accounts, AdminAccess access) {
         this.jdbc = jdbc;
         this.accounts = accounts;
+        this.access = access;
     }
 
     @Transactional(readOnly = true)
@@ -73,7 +76,8 @@ class QuotaService {
     }
 
     @Transactional
-    public Limits setOverrides(UUID user, Limits limits) {
+    public Limits setOverrides(AdminAccess.Actor actor, UUID user, Limits limits) {
+        access.lock(actor);
         accounts.lockById(user).orElseThrow(() -> new ApiError(404, "USER_NOT_FOUND", "회원을 찾을 수 없습니다."));
         jdbc.update("""
                 insert into tb_video_quota(user_id, max_files, max_upload_bytes, max_duration_seconds,
@@ -85,10 +89,13 @@ class QuotaService {
                     max_storage_bytes = excluded.max_storage_bytes
                 """, user, limits.maxFiles(), limits.maxUploadBytes(), limits.maxDurationSeconds(),
                 limits.dailyRenders(), limits.monthlyRenders(), limits.maxStorageBytes());
+        recordChange(actor.id(), user, "MEMBER_VIDEO_POLICY_CHANGED");
         return limits;
     }
 
-    Limits setDefaults(Limits limits) {
+    @Transactional
+    public Limits setDefaults(AdminAccess.Actor actor, Limits limits) {
+        access.lock(actor);
         if (limits.maxFiles() == null || limits.maxUploadBytes() == null || limits.maxDurationSeconds() == null
                 || limits.dailyRenders() == null || limits.monthlyRenders() == null || limits.maxStorageBytes() == null) {
             throw ApiError.invalid("기본 이용 정책의 모든 한도를 입력해 주세요.");
@@ -98,6 +105,13 @@ class QuotaService {
                     daily_renders = ?, monthly_renders = ?, max_storage_bytes = ?
                 """, limits.maxFiles(), limits.maxUploadBytes(), limits.maxDurationSeconds(),
                 limits.dailyRenders(), limits.monthlyRenders(), limits.maxStorageBytes());
+        recordChange(actor.id(), actor.id(), "VIDEO_POLICY_CHANGED");
         return limits;
+    }
+    private void recordChange(UUID actor, UUID user, String action) {
+        jdbc.update("""
+                insert into tb_audit_log(actor_id, user_id, action, details, created_at)
+                values (?, ?, ?, '', now())
+                """, actor, user, action);
     }
 }

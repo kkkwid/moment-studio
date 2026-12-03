@@ -4,6 +4,7 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
 import java.util.UUID;
+import studio.moment.admin.AdminAccess;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
@@ -60,8 +61,8 @@ class ProjectController {
     }
 
     @PutMapping("/admin/policies/video")
-    QuotaService.Limits defaults(@Valid @RequestBody QuotaService.Limits input) {
-        return quota.setDefaults(input);
+    QuotaService.Limits defaults(@AuthenticationPrincipal Jwt token, @Valid @RequestBody QuotaService.Limits input) {
+        return quota.setDefaults(AdminAccess.Actor.from(token), input);
     }
 
     @GetMapping("/admin/users/{id}/quota")
@@ -70,8 +71,8 @@ class ProjectController {
     }
 
     @PutMapping("/admin/users/{id}/quota")
-    QuotaService.Limits overrides(@PathVariable UUID id, @Valid @RequestBody QuotaService.Limits input) {
-        return quota.setOverrides(id, input);
+    QuotaService.Limits overrides(@PathVariable UUID id, @AuthenticationPrincipal Jwt token, @Valid @RequestBody QuotaService.Limits input) {
+        return quota.setOverrides(AdminAccess.Actor.from(token), id, input);
     }
 
     static UUID owner(Jwt jwt) {

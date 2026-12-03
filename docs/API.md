@@ -92,3 +92,18 @@
 | GET `/{id}/archive/{first}?clips=...&clips=...` | 목록 첫 ID와 경로가 일치해야 한다. 티켓으로 세션과 소유권을 검사하고 ZIP 스트리밍. |
 
 개별 클립은 기존 `/api/v1/videos/{id}/ticket`, `/preview`, `/download` 경로를 사용한다.
+
+## PHASE 6 운영 기능
+
+| 메서드 및 경로 | 동작 |
+| --- | --- |
+| GET `/admin/video-jobs` | 일반 영상과 숏폼 작업 조회. `status`, `kind`, `owner`, `page`로 검색한다. |
+| POST `/admin/video-jobs/{id}/cancel` | 대기 중 또는 생성 중인 작업을 취소한다. |
+| POST `/admin/video-jobs/{id}/retry` | 실패 또는 취소 작업을 소유자의 현재 정책으로 다시 요청한다. |
+| GET `/admin/video-overview` | 완료·실패·대기·진행 작업과 원본·출력·정리 대상의 저장 공간을 조회한다. |
+| GET `/admin/audit` | 회원 상태, 권한, 영상 작업과 서비스 설정의 기록을 조회한다. `page`, `user`로 검색한다. |
+| GET / PUT `/admin/service-settings` | 가입 허용, 영상 요청 점검 모드, 새 파일 보관 시간, 월 AI 예산 설정값 및 공개 공지를 조회하거나 변경한다. 보관 시간을 비우면 환경 기본값을 사용한다. |
+| GET `/service-status` | 가입 허용, 영상 요청 점검 상태와 공개 공지를 반환한다. |
+| POST `/users/me/withdraw` | `currentPassword` 확인 후 모든 세션을 폐기하고, 프로젝트 파일을 자동 정리 대상으로 지정한다. 활성 관리자가 한 명이면 해당 계정은 탈퇴할 수 없다. |
+
+영상 작업 관리 API는 작업 상태와 소유자 식별자를 반환한다. 영상 파일은 기존 소유권과 세션 규칙을 적용한다.

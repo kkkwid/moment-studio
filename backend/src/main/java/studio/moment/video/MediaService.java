@@ -14,6 +14,7 @@ import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import studio.moment.common.ApiError;
+import studio.moment.admin.ServiceSettings;
 import studio.moment.user.AccountRepository;
 
 @Service
@@ -28,6 +29,7 @@ class MediaService {
             row.getBoolean("audio"), row.getTimestamp("expires_at").toInstant());
 
     private final JdbcTemplate jdbc;
+    private final ServiceSettings service;
     private final ProjectService projects;
     private final QuotaService quota;
     private final ResourceGuard guard;
@@ -36,8 +38,9 @@ class MediaService {
     private final AccountRepository accounts;
 
     MediaService(JdbcTemplate jdbc, ProjectService projects, QuotaService quota, ResourceGuard guard,
-                 VideoStorage storage, TransactionTemplate transactions, AccountRepository accounts) {
+                 VideoStorage storage, TransactionTemplate transactions, AccountRepository accounts, ServiceSettings service) {
         this.jdbc = jdbc;
+        this.service = service;
         this.projects = projects;
         this.quota = quota;
         this.guard = guard;
@@ -67,6 +70,7 @@ class MediaService {
 
     Photo upload(UUID owner, UUID project, String originalName, long contentLength, InputStream input, ProjectService.Kind kind) {
         projects.get(owner, project, kind);
+        service.requireVideoIntake();
         String label = label(originalName);
         long maxBytes = kind == ProjectService.Kind.SHORTS ? ResourceGuard.MAX_SHORT_SOURCE_BYTES : ResourceGuard.MAX_FILE_BYTES;
         guard.beginUpload(contentLength, maxBytes);
@@ -84,6 +88,7 @@ class MediaService {
 
     private Photo admit(UUID owner, UUID project, String label, VideoStorage.Staged staged, ProjectService.Kind kind) {
         var policy = quota.lockPolicy(owner);
+        service.requireVideoIntake();
         projects.get(owner, project, kind);
         projects.requireIdle(project);
         var usage = projectUsage(project);
