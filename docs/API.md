@@ -60,3 +60,11 @@
 프로젝트 필드는 `id,title,createdAt,updatedAt`이다. 사진은 `id,label,bytes,format,expiresAt`이며, 작업은 `id,projectId,status,seconds,aspect,createdAt,startedAt,finishedAt,errorCode,processedPhotos,totalPhotos,expiresAt`이다. 완료 MP4와 작업은 같은 ID를 사용한다. 비율은 `LANDSCAPE`, `PORTRAIT`, `SQUARE`를 지원한다.
 
 한도 필드는 `maxFiles,maxUploadBytes,maxDurationSeconds,dailyRenders,monthlyRenders,maxStorageBytes`이다. 회원별 설정의 `null`은 기본 정책 상속을 뜻한다. 관리자 본인의 정책 조회에서는 `administratorExemption=true`와 `limits=null`을 반환한다. 미리보기와 다운로드는 소유자 Bearer 토큰 또는 해당 파일용 쿠키를 사용한다. 다른 회원의 프로젝트·작업·영상은 404를 반환한다. 업로드도 Bearer 필수다. 한도 초과는 422, 파일 크기는 413, 파일 형식은 415, 업로드/렌더 슬롯 포화는 429, 저장 공간 확보 실패는 507이다.
+
+## PHASE 3 편집
+
+- `GET /projects/{id}/edit-plan`은 편집본 `{revision,plan,sources}`을 조회한다. 편집본이 없으면 revision은 0이며 plan은 null이다.
+- `PUT /projects/{id}/edit-plan`은 `{revision,plan}`을 받는다. 저장 시 번호를 올린다. 다른 수정이 먼저 저장됐으면 409를 반환한다.
+- `POST /projects/{id}/render-edit`는 저장된 `{revision}`을 받아 202 작업을 반환한다. 작업에 편집본을 복사해 이후 수정으로부터 분리한다. 실패 후 재요청에는 접수 당시의 설정을 적용한다.
+- 편집본에는 `aspect,quality,fit,music,musicVolume,originalVolume,scenes`가 있다. 장면은 `sourceId,start,length,caption,tone,motion,transition`이며 start와 length의 단위는 0.1초다.
+- 원본 목록은 `id,label,format,durationMs,audio`를 제공한다. 업로드 및 묶음 한도는 기존 사진과 동영상을 함께 집계한다. 작업 응답의 `durationMs`는 정밀한 출력 길이를, 기존 `seconds`는 올림한 초를 표시한다.

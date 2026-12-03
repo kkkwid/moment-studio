@@ -1,6 +1,7 @@
 package studio.moment.video;
 
 import java.io.IOException;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.Connection;
@@ -20,21 +21,25 @@ import studio.moment.common.ApiError;
 @Component
 class VideoWorker {
     private static final int WORKER_LOCK = 73610431;
-    private record Work(UUID id, UUID project, UUID owner, int seconds, VideoJobs.Aspect aspect, int count) {}
+    private record Work(UUID id, UUID project, UUID owner, int seconds, VideoJobs.Aspect aspect, int count, String snapshot) {}
 
     private final DataSource source;
     private final JdbcTemplate jdbc;
     private final PhotoRenderer renderer;
+    private final EditRenderer editor;
+    private final ObjectMapper json;
     private final VideoStorage storage;
     private final QuotaService quota;
     private final MediaService media;
     private final TransactionTemplate transactions;
 
     VideoWorker(DataSource source, JdbcTemplate jdbc, PhotoRenderer renderer, VideoStorage storage, QuotaService quota,
-                MediaService media, TransactionTemplate transactions) {
+                MediaService media, TransactionTemplate transactions, EditRenderer editor, ObjectMapper json) {
         this.source = source;
         this.jdbc = jdbc;
         this.renderer = renderer;
+        this.editor = editor;
+        this.json = json;
         this.storage = storage;
         this.quota = quota;
         this.media = media;
@@ -63,10 +68,10 @@ class VideoWorker {
                               order by created_at, id limit 1 for update skip locked) next
                         join tb_video_project p on p.id = next.project_id
                         where j.id = next.id and p.deleted_at is null
-                        returning j.id, j.project_id, p.owner_id, j.seconds, j.aspect, j.total_photos
+                        returning j.id, j.project_id, p.owner_id, j.seconds, j.aspect, j.total_photos, j.edit_snapshot::text
                         """, (row, n) -> new Work(row.getObject(1, UUID.class), row.getObject(2, UUID.class),
                         row.getObject(3, UUID.class), row.getInt(4), VideoJobs.Aspect.valueOf(row.getString(5)),
-                        row.getInt(6)));
+                        row.getInt(6), row.getString(7)));
                 if (!work.isEmpty()) render(work.getFirst());
             } finally {
                 try {
@@ -81,18 +86,27 @@ class VideoWorker {
 
     private void render(Work work) {
         try {
-            var photos = jdbc.query("""
-                    select m.id, m.format from tb_project_photo m join tb_video_job j on j.project_id = m.project_id
+            var sources = jdbc.query("""
+                    select m.id, m.label, m.format, m.duration_ms, m.audio
+                    from tb_project_photo m join tb_video_job j on j.project_id = m.project_id
                     where j.id = ? and m.removed_at is null and not m.file_deleted
                         and m.created_at <= j.created_at and m.expires_at > j.created_at
                     order by m.sequence
-                    """, (row, n) -> new PhotoRenderer.Source(row.getObject(1, UUID.class), row.getString(2)), work.id());
-            if (photos.size() != work.count()) throw new ApiError(422, "PHOTO_UNAVAILABLE", "원본 사진을 찾을 수 없습니다.");
-            var result = renderer.render(work.id(), work.seconds(), work.aspect(), photos, count -> {
+                    """, (row, n) -> new EditPlan.Source(row.getObject(1, UUID.class), row.getString(2), row.getString(3),
+                    row.getObject(4, Integer.class), row.getBoolean(5)), work.id());
+            java.util.function.IntConsumer progress = count -> {
                 int active = jdbc.update("update tb_video_job set processed_photos = ? where id = ? and status = 'RENDERING'",
                         count, work.id());
                 if (active == 0) throw interrupted();
-            });
+            };
+            Path result;
+            if (work.snapshot() == null) {
+                if (sources.size() != work.count()) throw new ApiError(422, "PHOTO_UNAVAILABLE", "원본 사진을 찾을 수 없습니다.");
+                var photos = sources.stream().map(source -> new PhotoRenderer.Source(source.id(), source.format())).toList();
+                result = renderer.render(work.id(), work.seconds(), work.aspect(), photos, progress);
+            } else {
+                result = editor.render(work.id(), EditPlan.decode(json, work.snapshot()), sources, progress);
+            }
             finish(work, result, Files.size(result));
         } catch (ApiError error) {
             fail(work.id(), error.body().get("code"));

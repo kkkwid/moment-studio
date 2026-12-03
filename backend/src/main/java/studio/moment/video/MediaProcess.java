@@ -27,7 +27,7 @@ final class MediaProcess {
             Thread.ofVirtual().start(output);
             while (!process.waitFor(250, TimeUnit.MILLISECONDS)) {
                 if (System.nanoTime() - deadline >= 0) throw new IOException("Media process timed out");
-                if (output.isDone() && output.resultNow().length > OUTPUT_LIMIT) {
+                if (output.state() == java.util.concurrent.Future.State.SUCCESS && output.resultNow().length > OUTPUT_LIMIT) {
                     throw new IOException("Media metadata exceeds output limit");
                 }
                 monitor.run();

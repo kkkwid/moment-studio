@@ -18,12 +18,14 @@ class VideoController {
     private static final String TICKET = "moment_video";
     private final VideoJobs jobs;
     private final VideoFiles videos;
+    private final EditPlans plans;
     private final SecuritySettings settings;
 
-    VideoController(VideoJobs jobs, VideoFiles videos, SecuritySettings settings) {
+    VideoController(VideoJobs jobs, VideoFiles videos, SecuritySettings settings, EditPlans plans) {
         this.jobs = jobs;
         this.videos = videos;
         this.settings = settings;
+        this.plans = plans;
     }
 
     @GetMapping("/projects/{id}/jobs")
@@ -51,12 +53,24 @@ class VideoController {
     @PostMapping("/jobs/{id}/retry")
     @ResponseStatus(HttpStatus.ACCEPTED)
     VideoJobs.Job retry(@AuthenticationPrincipal Jwt token, @PathVariable UUID id) {
-        var owner = ProjectController.owner(token);
-        var previous = jobs.get(owner, id);
-        if (!previous.status().equals("FAILED") && !previous.status().equals("CANCELLED")) {
-            throw new studio.moment.common.ApiError(409, "JOB_NOT_RETRYABLE", "실패하거나 취소된 작업만 다시 시작할 수 있습니다.");
-        }
-        return jobs.enqueue(owner, previous.projectId(), new VideoJobs.Request(previous.seconds(), previous.aspect()));
+        return jobs.retry(ProjectController.owner(token), id);
+    }
+
+    @GetMapping("/projects/{id}/edit-plan")
+    EditPlans.Editor draft(@AuthenticationPrincipal Jwt token, @PathVariable UUID id) {
+        return plans.read(ProjectController.owner(token), id);
+    }
+
+    @PutMapping("/projects/{id}/edit-plan")
+    EditPlans.Editor save(@AuthenticationPrincipal Jwt token, @PathVariable UUID id, @Valid @RequestBody EditPlans.Save input) {
+        return plans.save(ProjectController.owner(token), id, input);
+    }
+
+    @PostMapping("/projects/{id}/render-edit")
+    @ResponseStatus(HttpStatus.ACCEPTED)
+    VideoJobs.Job renderEdit(@AuthenticationPrincipal Jwt token, @PathVariable UUID id,
+                            @Valid @RequestBody EditPlans.Revision input) {
+        return jobs.enqueueEdited(ProjectController.owner(token), id, input.revision());
     }
 
     @GetMapping("/users/me/usage")

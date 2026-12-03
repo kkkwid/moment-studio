@@ -39,6 +39,7 @@ class SourceInspector {
             if (signature.length >= 12 && tag(signature, 4).equals("ftyp")) {
                 String brand = tag(signature, 8);
                 if (HEIF_BRANDS.contains(brand)) {
+                    HeifDimensions.validate(file);
                     var directory = Files.createTempDirectory(file.getParent(), "heif-");
                     try {
                         var still = heif(file, directory.resolve("still.jpg"), INSPECT_TIMEOUT, () -> {});

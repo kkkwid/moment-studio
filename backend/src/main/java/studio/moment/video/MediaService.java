@@ -19,7 +19,7 @@ import studio.moment.user.AccountRepository;
 @Service
 class MediaService {
     record Photo(UUID id, String label, long bytes, String format, Integer durationMs, boolean audio, Instant expiresAt) {}
-    record Usage(long count, long bytes) {}
+    record Usage(long count, long bytes, long videoCount) {}
     record Page(List<Photo> items, boolean hasMore, Usage usage) {}
     private record Cleanup(UUID id, UUID owner, UUID project) {}
 
@@ -82,13 +82,13 @@ class MediaService {
                 select exists (select 1 from tb_project_photo where project_id = ? and sha256 = ?
                                and removed_at is null and expires_at > now())
                 """, Boolean.class, project, staged.digest());
-        if (Boolean.TRUE.equals(duplicate)) throw new ApiError(409, "DUPLICATE_PHOTO", "이미 등록된 사진입니다.");
+        if (Boolean.TRUE.equals(duplicate)) throw new ApiError(409, "DUPLICATE_PHOTO", "이미 등록된 파일입니다.");
         if (usage.count() >= ResourceGuard.MAX_PROJECT_FILES) {
             throw new ApiError(422, "SYSTEM_FILE_LIMIT", "이 프로젝트의 서버 사진 한도에 도달했습니다.");
         }
         if (!policy.administratorExemption()) {
             var limits = policy.limits();
-            if (usage.count() >= limits.maxFiles()) throw limit("PROJECT_FILE_LIMIT", "프로젝트 사진 개수 한도를 초과했습니다.");
+            if (usage.count() >= limits.maxFiles()) throw limit("PROJECT_FILE_LIMIT", "프로젝트 미디어 개수 한도를 초과했습니다.");
             if (staged.bytes() > limits.maxUploadBytes() - usage.bytes()) {
                 throw limit("PROJECT_UPLOAD_LIMIT", "프로젝트 업로드 용량 한도를 초과했습니다.");
             }
@@ -141,9 +141,9 @@ class MediaService {
 
     Usage projectUsage(UUID project) {
         return jdbc.queryForObject("""
-                select count(*), coalesce(sum(bytes), 0) from tb_project_photo
+                select count(*), coalesce(sum(bytes), 0), count(duration_ms) from tb_project_photo
                 where project_id = ? and removed_at is null and expires_at > now()
-                """, (row, n) -> new Usage(row.getLong(1), row.getLong(2)), project);
+                """, (row, n) -> new Usage(row.getLong(1), row.getLong(2), row.getLong(3)), project);
     }
 
     @Scheduled(fixedDelay = 60_000)
