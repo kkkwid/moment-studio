@@ -169,8 +169,8 @@ export function PasswordPage({ required }: { required: boolean }) {
     <p className="intro">{required ? '스튜디오를 이용하려면 초기 비밀번호를 변경해 주세요.' : '변경하면 모든 기기에서 다시 로그인해야 합니다.'}</p>
     <form onSubmit={submit}>
       <Field label="현재 비밀번호" name="currentPassword" type="password" autoComplete="current-password" required maxLength={72} />
-      <Field label="새 비밀번호" name="newPassword" type="password" autoComplete="new-password" placeholder="12자 이상" required minLength={12} maxLength={72} />
-      <Field label="새 비밀번호 확인" name="passwordConfirmation" type="password" autoComplete="new-password" required minLength={12} maxLength={72} />
+      <Field label="새 비밀번호" name="newPassword" type="password" autoComplete="new-password" placeholder="10자 이상" required minLength={10} maxLength={72} />
+      <Field label="새 비밀번호 확인" name="passwordConfirmation" type="password" autoComplete="new-password" required minLength={10} maxLength={72} />
       <Notice>{error}</Notice>
       <button className="button primary full" disabled={busy}>{busy ? '변경 중…' : <><Check size={17} /> 비밀번호 변경</>}</button>
     </form>
