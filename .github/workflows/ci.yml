@@ -60,3 +60,5 @@ jobs:
         if: always()
         run: |
           if [ -f .env.local ]; then ./scripts/stop.sh; fi
+      - name: 운영 HTTPS 및 백업 복구 리허설
+        run: ./scripts/test-production.sh

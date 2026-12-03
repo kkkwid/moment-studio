@@ -1,0 +1,67 @@
+{
+	admin off
+	servers {
+		protocols h1 h2
+	}
+}
+
+http://127.0.0.1:2018 {
+	bind 127.0.0.1
+	rewrite * /actuator/health
+	reverse_proxy backend:8080
+}
+
+{$MOMENT_DOMAIN} {
+	tls {
+		issuer {$MOMENT_TLS_ISSUER}
+	}
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		-Server
+	}
+
+	@shortsSource path_regexp shortsSource ^/api/v1/admin/shorts/projects/[^/]+/source$
+	@mediaUpload path_regexp mediaUpload ^/api/v1/projects/[^/]+/media$
+	@editPlan path_regexp editPlan ^/api/v1/projects/[^/]+/edit-plan(/validate-suggestion)?$
+
+	@smallApi {
+		not path_regexp ^/api/v1/(admin/shorts/projects/[^/]+/source|projects/[^/]+/(media|edit-plan(/validate-suggestion)?))$
+	}
+
+	handle /api/* {
+		route {
+			request_body @shortsSource {
+				max_size 268435456
+			}
+			request_body @mediaUpload {
+				max_size 33554432
+			}
+			request_body @editPlan {
+				max_size 1048576
+			}
+			request_body @smallApi {
+				max_size 65536
+			}
+			reverse_proxy backend:8080 {
+				header_up -Forwarded
+				header_up -X-Forwarded-Port
+				header_up -X-Forwarded-Prefix
+				header_up -X-Forwarded-Ssl
+			}
+		}
+	}
+
+	handle /healthz {
+		rewrite * /actuator/health
+		reverse_proxy backend:8080
+	}
+
+	handle /actuator* {
+		respond 404
+	}
+
+	handle {
+		reverse_proxy frontend:8080
+	}
+}
