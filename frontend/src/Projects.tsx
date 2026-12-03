@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useEffectEvent, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -73,6 +73,7 @@ function ProjectPage({ accountId, id }: { accountId: string; id: string }) {
   const [photoPage, setPhotoPage] = useState(0)
   const [upload, setUpload] = useState<Upload[]>([])
   const [uploading, setUploading] = useState(false)
+  const [pasteError, setPasteError] = useState('')
   const abort = useRef<AbortController | null>(null)
   const policy = useVideoPolicy(accountId)
   const project = useQuery({ queryKey: ['project', accountId, id], queryFn: async () => (await api.get<Project>(path)).data })
@@ -96,10 +97,36 @@ function ProjectPage({ accountId, id }: { accountId: string; id: string }) {
   const [deleteProject, setDeleteProject] = useState(false)
   useEffect(() => () => abort.current?.abort(), [])
 
+  const handlePaste = useEffectEvent((event: ClipboardEvent) => {
+    if (!project.data || event.defaultPrevented || !event.clipboardData) return
+    const target = event.target
+    if (target instanceof HTMLElement && (target.isContentEditable || target.closest('input:not([type="file"]), textarea'))) return
+
+    const { files, items } = event.clipboardData
+    const clipboardFiles = files.length ? Array.from(files) : Array.from(items, (item) => item.getAsFile())
+    const images = clipboardFiles.filter((file): file is File => !!file?.type.startsWith('image/'))
+    if (!images.length) return
+
+    event.preventDefault()
+    if (abort.current || active || jobs.isPending) {
+      setPasteError('현재 작업이 끝난 뒤 사진을 다시 붙여넣어 주세요.')
+      return
+    }
+    void uploadFiles(images.map((file, index) =>
+      file.name ? file : new File([file], `붙여넣은 사진 ${index + 1}`, { type: file.type })))
+  })
+
+  useEffect(() => {
+    const onPaste = (event: ClipboardEvent) => handlePaste(event)
+    document.addEventListener('paste', onPaste)
+    return () => document.removeEventListener('paste', onPaste)
+  }, [])
+
   async function uploadFiles(files: File[]) {
     if (!files.length || abort.current) return
     const controller = new AbortController()
     abort.current = controller
+    setPasteError('')
     setUploading(true)
     const update = (index: number, patch: Partial<Upload>) =>
       setUpload((previous) => previous.map((item, i) => i === index ? { ...item, ...patch } : item))
@@ -167,6 +194,7 @@ function ProjectPage({ accountId, id }: { accountId: string; id: string }) {
           {policy.data?.limits && <> / 최대 {policy.data.limits.maxFiles}개 · {bytesText(policy.data.limits.maxUploadBytes ?? 0)}</>}
           {policy.data?.administratorExemption && <> · 관리자 일반 한도 면제</>}</p>}
         <p className="intro">JPG·PNG·HEIC·HEIF·MP4·MOV · 파일당 32 MiB</p>
+        <p className="intro">복사한 사진이나 스크린샷은 Ctrl+V 또는 Cmd+V로 추가할 수 있습니다.</p>
         <label className="button outline project-upload"><ImagePlus size={17} /> 원본 선택
           <input aria-label="원본 선택" type="file" accept=".jpg,.jpeg,.png,.heic,.heif,.mp4,.mov,image/jpeg,image/png,image/heic,image/heif,video/mp4,video/quicktime" multiple
             disabled={uploading || active || jobs.isPending} onChange={(event) => {
@@ -182,6 +210,7 @@ function ProjectPage({ accountId, id }: { accountId: string; id: string }) {
           {!uploading && upload.some((item) => item.status === '실패') && <button className="button outline small"
             disabled={active} onClick={() => void uploadFiles(upload.filter((item) => item.status === '실패').map((item) => item.file))}>실패 항목 다시 시도</button>}
         </details>}
+        <Notice>{pasteError}</Notice>
         <Notice>{photos.error && errorMessage(photos.error)}</Notice>
         {photos.isSuccess && !hasPhotos && <p className="intro">등록된 원본이 없습니다.</p>}
         <ul className="photo-list">{photos.data?.items.map((photo) => <li key={photo.id}><div>
