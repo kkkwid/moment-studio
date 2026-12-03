@@ -122,6 +122,13 @@ export async function changePassword(input: { currentPassword: string; newPasswo
   channel?.postMessage('session-changed')
 }
 
+export async function withdrawAccount(currentPassword: string) {
+  await withCookieLock(() => api.post('/users/me/withdraw', { currentPassword }, { skipRefresh: true } as RequestConfig))
+  generation++
+  setSession(null)
+  channel?.postMessage('session-changed')
+}
+
 type RequestConfig = InternalAxiosRequestConfig & { didRetry?: boolean; skipRefresh?: boolean; accountId?: string }
 
 api.interceptors.request.use((config) => {

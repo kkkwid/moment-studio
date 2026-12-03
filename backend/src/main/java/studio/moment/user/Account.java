@@ -30,6 +30,7 @@ public class Account {
     private Instant approvedAt;
     private Instant lastLoginAt;
     private Instant createdAt;
+    private Instant withdrawnAt;
     private Instant updatedAt;
 
     protected Account() {}
@@ -77,6 +78,20 @@ public class Account {
     public void changePassword(String encoded, Instant now) {
         passwordHash = encoded;
         passwordChangeRequired = false;
+        updatedAt = now;
+    }
+
+    public void withdraw(String disabledPassword, Instant now) {
+        var identifier = "~" + new java.math.BigInteger(id.toString().replace("-", ""), 16).toString(36);
+        loginId = identifier;
+        name = "탈퇴 회원";
+        email = identifier;
+        passwordHash = disabledPassword;
+        status = AccountStatus.WITHDRAWN;
+        roles.remove(Role.ROLE_ADMIN);
+        passwordChangeRequired = false;
+        lastLoginAt = null;
+        withdrawnAt = now;
         updatedAt = now;
     }
 

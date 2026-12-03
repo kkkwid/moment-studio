@@ -15,6 +15,7 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import studio.moment.common.ApiError;
+import studio.moment.admin.AdminAccess;
 import studio.moment.config.SecuritySettings;
 import studio.moment.user.*;
 
@@ -138,6 +139,36 @@ public class AuthService {
         if (request.currentPassword().equals(request.newPassword())) throw ApiError.invalid("새 비밀번호를 입력해 주세요.");
         account.changePassword(passwords.encode(request.newPassword()), now);
         sessions.revokeAll(userId, now);
+    }
+
+    @Transactional
+    public void withdraw(UUID user, UUID session, AuthRequests.Withdrawal request) {
+        AdminAccess.lockAccountChanges(jdbc);
+        var account = accounts.lockById(user).orElseThrow(ApiError::unauthorized);
+        var now = Instant.now();
+        if (account.status() != AccountStatus.APPROVED || account.passwordChangeRequired() || !sessions.isActive(user, session, now)) {
+            throw ApiError.unauthorized();
+        }
+        if (!AccountInput.validBcryptInput(request.currentPassword())
+                || !passwords.matches(request.currentPassword(), account.passwordHash())) {
+            throw ApiError.invalid("현재 비밀번호를 확인해 주세요.");
+        }
+        if (account.roles().contains(Role.ROLE_ADMIN) && accounts.countWithStatusAndRole(AccountStatus.APPROVED, Role.ROLE_ADMIN) <= 1) {
+            throw new ApiError(409, "LAST_ADMIN", "마지막 활성 관리자 계정은 탈퇴할 수 없습니다.");
+        }
+
+        jdbc.update("""
+                update tb_video_job j set status = 'CANCELLED', finished_at = now()
+                from tb_video_project p where p.owner_id = ? and j.project_id = p.id
+                  and j.status in ('QUEUED','RENDERING')
+                """, user);
+        jdbc.update("update tb_video_project set deleted_at = now() where owner_id = ? and deleted_at is null", user);
+        account.withdraw(dummyHash, now);
+        sessions.revokeAll(user, now);
+        jdbc.update("""
+                insert into tb_audit_log(actor_id, user_id, action, details, created_at)
+                values (?, ?, 'ACCOUNT_WITHDRAWN', '', ?)
+                """, user, user, Timestamp.from(now));
     }
 
     @Transactional(readOnly = true)

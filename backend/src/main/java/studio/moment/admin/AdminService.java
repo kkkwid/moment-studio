@@ -127,10 +127,6 @@ class AdminService {
         return target.view();
     }
 
-    static void lockAdministratorChanges(JdbcTemplate jdbc) {
-        jdbc.execute("select pg_advisory_xact_lock(73610429)");
-    }
-
     private Account lockTarget(AdminAccess.Actor actor, UUID id) {
         var administrator = access.lock(actor);
         return actor.id().equals(id) ? administrator : accounts.lockById(id).orElseThrow(AdminService::missing);

@@ -418,6 +418,32 @@ class AuthenticationTest {
     }
 
     @Test
+    void withdrawalRevokesEverySessionAndSchedulesProjectFilesForDeletion() throws Exception {
+        String endpoint = "/users/me/withdraw";
+        expect(request("POST", endpoint, Map.of("currentPassword", ADMIN_PASSWORD), admin.access(), null, false), 409);
+        String login = newLogin();
+        UUID owner = UUID.fromString(approved(login));
+        var first = signIn(login, USER_PASSWORD);
+        var other = signIn(login, USER_PASSWORD);
+        String base = project(first.access(), "탈퇴 테스트");
+        storedSource(base, photo(0x226699), first.access());
+        expect(request("POST", endpoint, Map.of("currentPassword", "wrong-password"), first.access(), null, false), 400);
+        expect(request("GET", base, null, other.access(), null, false), 200);
+        expect(request("POST", endpoint, Map.of("currentPassword", USER_PASSWORD), first.access(), null, false), 204);
+
+        expect(request("GET", base, null, first.access(), null, false), 401);
+        expect(request("GET", "/auth/me", null, other.access(), null, false), 401);
+        expect(request("POST", "/auth/refresh", null, null, other.cookie(), true), 401);
+        expect(login(login, USER_PASSWORD), 401);
+        assertThat(jdbc.queryForObject("select user_status from tb_user where user_id = ?", String.class, owner)).isEqualTo("WITHDRAWN");
+        assertThat(jdbc.queryForObject("select login_id from tb_user where user_id = ?", String.class, owner)).isNotEqualTo(login);
+        assertThat(jdbc.queryForObject("select count(*) from tb_video_project where owner_id = ? and deleted_at is not null",
+                Long.class, owner)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("select count(*) from tb_audit_log where user_id = ? and action = 'ACCOUNT_WITHDRAWN'",
+                Long.class, owner)).isEqualTo(1);
+    }
+
+    @Test
     void administratorsCanCancelAndRetryMemberJobsWithoutAccessToTheirVideoFiles() throws Exception {
         String root = "/admin/video-jobs";
         String login = newLogin();

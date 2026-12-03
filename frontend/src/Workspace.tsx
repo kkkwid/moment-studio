@@ -9,6 +9,7 @@ import { ProjectRoute, ProjectsPage } from './Projects'
 import { EditorRoute } from './Editor'
 import { AccountVideoPolicy, AdminVideoPolicy } from './VideoPolicy'
 import { ShortsProjects, ShortsRoute } from './Shorts'
+import { WithdrawPage } from './WithdrawPage'
 import { AdminJobs } from './AdminJobs'
 import { MembersPage } from './MembersPage'
 import { Brand, dateText, Notice, StatusPill, ThemeButton } from './ui'
@@ -68,7 +69,9 @@ export function Workspace({ account }: { account: Account }) {
           <Link className="button outline" to="/account/password"><Settings size={16} /> 비밀번호 변경</Link>
         </section>
         <AccountVideoPolicy accountId={account.id} />
+        <Link className="back-link" to="/account/withdraw">회원 탈퇴</Link>
       </main>} />
+      <Route path="/account/withdraw" element={<WithdrawPage />} />
       <Route path="/account/password" element={<main className="workspace-main narrow"><Link className="back-link" to="/account"><ArrowLeft size={16} /> 내 계정</Link><PasswordPage required={false} /></main>} />
       {administrator && <>
         <Route path="/admin" element={<AdminDashboard accountId={account.id} />} />

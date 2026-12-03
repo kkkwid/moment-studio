@@ -99,6 +99,13 @@ class AuthController {
         return clearCookie();
     }
 
+    @PostMapping("/users/me/withdraw")
+    ResponseEntity<Void> withdraw(@AuthenticationPrincipal Jwt jwt, @Valid @RequestBody AuthRequests.Withdrawal input) {
+        rate.check("withdraw", jwt.getSubject(), 10);
+        auth.withdraw(UUID.fromString(jwt.getSubject()), UUID.fromString(jwt.getClaimAsString("sid")), input);
+        return clearCookie();
+    }
+
     private ResponseEntity<AuthService.LoginView> issued(AuthService.Issued issued) {
         var lifetime = Duration.between(Instant.now(), issued.refreshExpiry());
         return ResponseEntity.ok().header(HttpHeaders.SET_COOKIE,

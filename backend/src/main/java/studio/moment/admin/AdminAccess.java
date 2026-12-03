@@ -30,8 +30,12 @@ public class AdminAccess {
         this.jdbc = jdbc;
     }
 
+    public static void lockAccountChanges(JdbcTemplate jdbc) {
+        jdbc.execute("select pg_advisory_xact_lock(73610429)");
+    }
+
     public Account lock(Actor actor) {
-        AdminService.lockAdministratorChanges(jdbc);
+        lockAccountChanges(jdbc);
         var account = accounts.lockById(actor.id()).orElseThrow(ApiError::forbidden);
         if (!account.roles().contains(Role.ROLE_ADMIN) || account.status() != AccountStatus.APPROVED
                 || account.passwordChangeRequired() || !sessions.isActive(actor.id(), actor.session(), Instant.now())) {
