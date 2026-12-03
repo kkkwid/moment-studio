@@ -1,0 +1,28 @@
+# 테스트
+
+## 실행
+
+- `./scripts/test.sh`는 Maven Wrapper 검증, PostgreSQL Testcontainers, 프런트엔드 lint·타입 검사·빌드를 수행한다.
+- `./scripts/test-browser.sh`는 실행 중인 Nginx 또는 Vite를 대상으로 실제 브라우저 흐름을 수행한다. 기본 주소는 `http://127.0.0.1:3000`이며 `MOMENT_BROWSER_URL`로 변경할 수 있다.
+- 브라우저 기본 실행기는 Playwright Chromium이다. 시스템 실행기는 `MOMENT_BROWSER_EXECUTABLE`로 지정한다.
+- 초기 관리자 계정은 `.env.local`을 사용한다. 초기 비밀번호가 이미 바뀐 테스트 환경에서는 `MOMENT_BROWSER_ADMIN_LOGIN`, `MOMENT_BROWSER_ADMIN_PASSWORD`로 현재 테스트 값을 전달한다. 최초 변경에 쓰는 값은 `MOMENT_BROWSER_ADMIN_NEW_PASSWORD`로 지정하거나 실행 스크립트에서 임의 생성한다.
+- Gitleaks 검사는 `docker run --rm --network none -v "$PWD:/repo:ro" ghcr.io/gitleaks/gitleaks:v8.30.0 git /repo --redact --log-opts=--all`을 사용한다.
+
+## PHASE 1 결과
+
+클라우드 개발 인스턴스에서 PostgreSQL HTTP 통합 테스트 11개와 Chromium 브라우저 테스트 2개가 통과했다. Maven 빌드, ESLint, TypeScript/Vite 빌드, Compose의 3개 서비스 상태 검사와 FFmpeg/FFprobe 실행도 확인했다. npm audit에서 취약점이 보고되지 않았고 Gitleaks에서 Secret을 발견하지 않았다.
+
+## 시나리오
+
+| 검증 | 시나리오 |
+| --- | --- |
+| PostgreSQL/Flyway 및 HTTP | 마이그레이션 적용, 가입 기본 상태·역할, 중복 아이디·이메일 확인, 약관 동의 이력, 관리자 권한 주입 거절 |
+| 상태 관리 | 승인 후 로그인, 사유 필수 반려와 정지, 재개, 승인 변경 이력, 관리자 필터 및 마지막 활성 관리자 보호 |
+| 인증 및 권한 | JWT 서명·만료·대상·발행자 확인, 관리자 경로·숏폼 경로 접근 차단, 재로그인 강제, CSRF 및 CORS |
+| 세션 | 토큰 회전, 동시 갱신 직렬화, 이전 토큰 재사용 탐지, 로그아웃·비밀번호·역할·상태 변경 시 즉시 세션 폐기 |
+| 최초 관리자 | 변경 전 관리자 접근 제한, 비밀번호 변경, 초기화 재실행 시 변경된 비밀번호 유지 |
+| Chromium | 가입, 승인 대기, 초기 관리자 비밀번호 변경, 승인, 일반 회원 로그인, 새로고침 갱신, 정지, 로그아웃 |
+| 390px 화면 | 비밀번호 표시와 테마 전환, 가입 화면 폭 |
+| Compose | Nginx와 API 상태, PostgreSQL 연결, FFmpeg/FFprobe 바이너리 |
+
+실기기 iPhone Safari, 영상 렌더링, 운영 HTTPS 및 GitHub Actions 호스팅 실행은 현재 검증 범위에 포함되지 않았다.

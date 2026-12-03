@@ -1,0 +1,25 @@
+# 개발 환경과 설정
+
+`scripts/init-local.sh`는 OpenSSL로 로컬 DB 비밀번호와 JWT 키, 초기 관리자 비밀번호를 생성한다. Compose는 `--env-file .env.local`을 사용한다. Spring Boot를 직접 실행할 때는 환경변수를 명시적으로 주입한다.
+
+| 환경변수 | 기본값 및 사용 |
+| --- | --- |
+| SPRING_PROFILES_ACTIVE | Compose `local`. 테스트 `test`, 운영 `prod` |
+| WEB_BIND_ADDRESS, WEB_PORT | `127.0.0.1`, `3000`. Nginx 게시 주소 |
+| SERVER_ADDRESS, PORT | `0.0.0.0`, `8080`. 백엔드 직접 개발 시 루프백 바인딩 가능 |
+| FORWARD_HEADERS_STRATEGY | 직접 실행 `none`. Compose는 헤더를 정규화하는 Nginx 뒤에서 `framework` |
+| DB_NAME, DB_USERNAME | Compose `moment`. 데이터베이스 이름 및 접속 계정 |
+| DB_URL, DB_PASSWORD | DB 접속 문자열과 필수 비밀번호. Compose는 DB_URL을 구성한다 |
+| JWT_SECRET | 필수. Base64 인코딩한 32바이트 이상의 암호학적 난수 |
+| JWT_ISSUER, JWT_AUDIENCE | `moment-studio`, `moment-studio-web` |
+| JWT_ACCESS_EXPIRATION, JWT_REFRESH_EXPIRATION | `30m`, `7d`. 갱신 만료는 첫 로그인 시 확정 |
+| ADMIN_BOOTSTRAP_ENABLED | 서버 기본 `false`. 로컬 초기화 스크립트는 최초 실행을 위해 활성화 |
+| ADMIN_LOGIN_ID, ADMIN_EMAIL, ADMIN_PASSWORD | 관리자 최초 생성 시 필수. 운영 초기화 후 초기 비밀번호 제거 |
+| COOKIE_SECURE, COOKIE_SAME_SITE | `Secure=true` 기본, HTTP 로컬 프로필은 `false`. 운영은 항상 `true`. SameSite 기본 `Strict` |
+| CORS_ALLOWED_ORIGINS | 빈 값 기본. 개발에서 필요하면 정확한 Origin을 쉼표로 구분 |
+| LOGIN_RATE_LIMIT, SIGNUP_RATE_LIMIT | IP당 분당 기본 20, 10. 단일 인스턴스에서 1–1000 설정 |
+| API_PROXY_TARGET | Vite 개발 서버의 내부 API 주소. 기본 `http://127.0.0.1:8080` |
+
+AI, 사용량 제한, 저장소, FFmpeg 제어용 환경변수는 사용 기능을 구현할 때 활성화한다. 브라우저에 전달되는 설정은 공개 정보로 취급한다. [전체 설정 계획](REQUIREMENTS.md#31-환경변수-및-secret-관리)
+
+별도 Vite 개발을 할 때는 테스트용 PostgreSQL과 `DB_URL`, `DB_USERNAME`, `DB_PASSWORD`, `JWT_SECRET`을 준비한다. 백엔드에 `SPRING_PROFILES_ACTIVE=local`, `SERVER_ADDRESS=127.0.0.1`, `CORS_ALLOWED_ORIGINS=http://localhost:3000,http://127.0.0.1:3000`을 주입하고 `cd backend && ./mvnw spring-boot:run`으로 실행한다. 프런트엔드는 `cd frontend && npm ci && npm run dev`로 실행한다.
