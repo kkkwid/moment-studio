@@ -14,9 +14,9 @@ public final class AccountInput {
     }
 
     public static void requirePassword(String password) {
-        if (password == null || password.isBlank() || password.codePointCount(0, password.length()) < 12
+        if (password == null || password.isBlank() || password.codePointCount(0, password.length()) < 10
                 || !validBcryptInput(password)) {
-            throw ApiError.invalid("비밀번호는 12자 이상, UTF-8 기준 72바이트 이하여야 합니다.");
+            throw ApiError.invalid("비밀번호는 10자 이상, UTF-8 기준 72바이트 이하여야 합니다.");
         }
     }
 

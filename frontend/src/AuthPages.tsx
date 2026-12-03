@@ -129,8 +129,8 @@ export function SignupPage() {
       <Field label="이메일" name="email" type="email" value={email} onChange={(event) => setEmail(event.target.value)}
         autoComplete="email" placeholder="name@example.com" required maxLength={254} end={duplicate('email', email)} />
       {checkLabel('email', email)}
-      <Field label="비밀번호" name="password" type="password" placeholder="12자 이상" autoComplete="new-password" required minLength={12} maxLength={72} />
-      <Field label="비밀번호 확인" name="passwordConfirmation" type="password" autoComplete="new-password" required minLength={12} maxLength={72} />
+      <Field label="비밀번호" name="password" type="password" placeholder="10자 이상" autoComplete="new-password" required minLength={10} maxLength={72} />
+      <Field label="비밀번호 확인" name="passwordConfirmation" type="password" autoComplete="new-password" required minLength={10} maxLength={72} />
       <div className="agreements">
         <label><input type="checkbox" name="terms" required /><span><Link to="/terms" target="_blank" rel="noopener">서비스 이용약관</Link> 동의 (필수)</span></label>
         <label><input type="checkbox" name="privacy" required /><span><Link to="/privacy" target="_blank" rel="noopener">개인정보 수집 및 이용</Link> 동의 (필수)</span></label>
