@@ -2,7 +2,7 @@
 
 AI 영상 편집 및 숏폼 자동 생성 플랫폼
 
-현재 **PHASE 3**에서는 JPG·PNG·HEIC·HEIF 사진과 MP4·MOV 동영상을 편집해 MP4를 제작할 수 있습니다. AI 편집과 숏폼 생성은 후속 개발 범위입니다. [개발 현황](docs/TASKS.md)
+현재 **PHASE 3**에서는 JPG·PNG·HEIC·HEIF 사진과 MP4·MOV 동영상을 편집해 MP4를 제작할 수 있습니다. PHASE 4에서는 AI 편집 제안의 형식과 검증을 추가하고 있습니다. [개발 현황](docs/TASKS.md)
 
 ## 로컬 실행
 
@@ -24,6 +24,22 @@ docker compose --env-file .env.local ps
 docker compose --env-file .env.local logs -f backend
 ./scripts/stop.sh
 ```
+
+## IntelliJ에서 수정한 코드 확인
+
+Windows에서는 IntelliJ 터미널 탭을 Git Bash로 열고 아래의 명령을 실행합니다.
+
+**Docker 화면을 다시 빌드할 때** 저장소 루트에서 `bash ./scripts/start.sh`를 다시 실행하고 [http://127.0.0.1:3000/login](http://127.0.0.1:3000/login)을 새로고침하세요. Java, Spring 설정, React 배포 화면의 변경을 이 방법으로 확인할 수 있습니다. PostgreSQL 볼륨이 유지됩니다.
+
+**React 화면을 수정할 때마다 바로 확인하려면** Node.js 24를 설치합니다. 저장소 루트의 `.env.local`에 `CORS_ALLOWED_ORIGINS=http://127.0.0.1:5173`을 설정하고 `bash ./scripts/start.sh`를 실행해 Docker의 API를 시작하세요. 새 IntelliJ Git Bash 터미널에서 다음을 실행합니다.
+
+```bash
+cd frontend
+npm ci
+API_PROXY_TARGET=http://127.0.0.1:3000 npm run dev -- --port 5173
+```
+
+[http://127.0.0.1:5173/login](http://127.0.0.1:5173/login)을 열고 `frontend/src/`의 파일을 저장하면 Vite가 수정된 화면을 반영합니다. Java 파일을 수정하면 저장소 루트에서 `bash ./scripts/start.sh`를 다시 실행하세요. 이후 브라우저는 계속 5173 주소를 사용합니다. Docker를 3001로 실행 중이면 위 명령의 `API_PROXY_TARGET`을 `http://127.0.0.1:3001`로 맞춥니다. Vite를 종료하려면 그 터미널에서 Ctrl+C를 누릅니다.
 
 ## 개발 및 테스트
 

@@ -19,13 +19,16 @@ class VideoController {
     private final VideoJobs jobs;
     private final VideoFiles videos;
     private final EditPlans plans;
+    private final AiEditSuggestions aiSuggestions;
     private final SecuritySettings settings;
 
-    VideoController(VideoJobs jobs, VideoFiles videos, SecuritySettings settings, EditPlans plans) {
+    VideoController(VideoJobs jobs, VideoFiles videos, SecuritySettings settings, EditPlans plans,
+                    AiEditSuggestions aiSuggestions) {
         this.jobs = jobs;
         this.videos = videos;
         this.settings = settings;
         this.plans = plans;
+        this.aiSuggestions = aiSuggestions;
     }
 
     @GetMapping("/projects/{id}/jobs")
@@ -64,6 +67,12 @@ class VideoController {
     @PutMapping("/projects/{id}/edit-plan")
     EditPlans.Editor save(@AuthenticationPrincipal Jwt token, @PathVariable UUID id, @Valid @RequestBody EditPlans.Save input) {
         return plans.save(ProjectController.owner(token), id, input);
+    }
+
+    @PostMapping(value = "/projects/{id}/edit-plan/validate-suggestion", consumes = MediaType.APPLICATION_JSON_VALUE)
+    AiEditSuggestions.Suggestion validateSuggestion(@AuthenticationPrincipal Jwt token, @PathVariable UUID id,
+                                                     @RequestBody String document) {
+        return aiSuggestions.validate(ProjectController.owner(token), id, document);
     }
 
     @PostMapping("/projects/{id}/render-edit")
