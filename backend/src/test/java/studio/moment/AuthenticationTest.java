@@ -1,0 +1,334 @@
+package studio.moment;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.io.IOException;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.time.Instant;
+import java.util.Base64;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.stream.StreamSupport;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestInstance;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.boot.ApplicationRunner;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
+import org.springframework.security.oauth2.jwt.*;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.testcontainers.containers.PostgreSQLContainer;
+
+@ActiveProfiles("test")
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@TestInstance(TestInstance.Lifecycle.PER_CLASS)
+class AuthenticationTest {
+    private static final String BOOTSTRAP = UUID.randomUUID().toString();
+    private static final String ADMIN_PASSWORD = UUID.randomUUID().toString();
+    private static final String USER_PASSWORD = UUID.randomUUID().toString();
+    private static final String LOGIN = "/auth/login";
+
+    @DynamicPropertySource
+    static void properties(DynamicPropertyRegistry registry) {
+        var database = new PostgreSQLContainer<>("postgres:17-alpine");
+        database.start();
+        registry.add("spring.datasource.url", database::getJdbcUrl);
+        registry.add("spring.datasource.username", database::getUsername);
+        registry.add("spring.datasource.password", database::getPassword);
+        registry.add("moment.security.jwt-secret", () -> Base64.getEncoder().encodeToString(UUID.randomUUID().toString().getBytes()));
+        registry.add("moment.security.login-rate-limit", () -> "200");
+        registry.add("moment.security.signup-rate-limit", () -> "100");
+        registry.add("moment.bootstrap.enabled", () -> "true");
+        registry.add("moment.bootstrap.login-id", () -> "phase1-admin");
+        registry.add("moment.bootstrap.password", () -> BOOTSTRAP);
+        registry.add("moment.bootstrap.email", () -> "phase1-admin@example.test");
+    }
+
+    @LocalServerPort int port;
+    @Autowired ObjectMapper json;
+    @Autowired JwtEncoder encoder;
+    @Autowired JdbcTemplate jdbc;
+    @Autowired @Qualifier("initializeAdministrator") ApplicationRunner initializeAdministrator;
+    private final HttpClient http = HttpClient.newHttpClient();
+    private Login admin;
+    private String adminId;
+
+    record Login(String access, String cookie, JsonNode user) {}
+
+    @BeforeAll
+    void bootstrap() throws Exception {
+        Login first = signIn("phase1-admin", BOOTSTRAP);
+        adminId = first.user().path("id").asText();
+        assertThat(first.user().path("passwordChangeRequired").asBoolean()).isTrue();
+        expect(request("GET", "/admin/users", null, first.access(), null, false), 403);
+        expect(request("PATCH", "/users/me/password", Map.of("currentPassword", BOOTSTRAP,
+                "newPassword", ADMIN_PASSWORD, "passwordConfirmation", ADMIN_PASSWORD), first.access(), null, false), 204);
+        expect(request("GET", "/auth/me", null, first.access(), null, false), 401);
+        expect(request("POST", "/auth/refresh", null, null, first.cookie(), true), 401);
+        admin = signIn("phase1-admin", ADMIN_PASSWORD);
+        assertThat(admin.user().path("passwordChangeRequired").asBoolean()).isFalse();
+    }
+
+    @Test
+    void bootstrapDoesNotResetTheAdministratorAndListFiltersWork() throws Exception {
+        initializeAdministrator.run(null);
+        expect(login("phase1-admin", BOOTSTRAP), 401);
+        assertThat(signIn("phase1-admin", ADMIN_PASSWORD).user().path("id").asText()).isEqualTo(adminId);
+        var result = body(expect(request("GET", "/admin/users?role=ROLE_ADMIN&status=APPROVED",
+                null, admin.access(), null, false), 200));
+        assertThat(result.path("items").size()).isEqualTo(1);
+        assertThat(result.path("items").get(0).path("id").asText()).isEqualTo(adminId);
+    }
+
+    @Test
+    void signsUpAsPendingAndAllowsLoginOnlyAfterApproval() throws Exception {
+        String user = newLogin();
+        assertThat(availability("loginId", user)).isTrue();
+        expect(request("POST", "/auth/signup", signup(user), null, null, true), 201);
+        assertThat(availability("loginId", user.toUpperCase(java.util.Locale.ROOT))).isFalse();
+        assertThat(availability("email", user + "@example.test")).isFalse();
+        expect(request("POST", "/auth/signup", signup(user), null, null, true), 409);
+        assertThat(body(expect(login(user, "incorrect-password"), 401)).path("code").asText()).isEqualTo("INVALID_CREDENTIALS");
+        assertThat(body(expect(login(user, USER_PASSWORD), 403)).path("code").asText()).isEqualTo("PENDING");
+        var member = find(user);
+        assertThat(member.path("status").asText()).isEqualTo("PENDING");
+        assertThat(member.path("roles").size()).isEqualTo(1);
+        assertThat(member.path("roles").get(0).asText()).isEqualTo("ROLE_USER");
+        String id = member.path("id").asText();
+        status(id, "APPROVED", "", 200);
+        assertThat(jdbc.queryForObject("select count(*) from tb_terms_agreement where user_id = ?", Integer.class, UUID.fromString(id))).isEqualTo(2);
+
+        Login signedIn = signIn(user, USER_PASSWORD);
+        expect(request("GET", "/auth/me", null, signedIn.access(), null, false), 200);
+        expect(request("GET", "/admin/users", null, signedIn.access(), null, false), 403);
+        expect(request("GET", "/admin/shorts/projects", null, signedIn.access(), null, false), 403);
+        expect(request("GET", "/admin/dashboard", null, admin.access(), null, false), 200);
+    }
+
+    @Test
+    void rejectsMissingConsentAndPrivilegedSignupFields() throws Exception {
+        String user = newLogin();
+        var forged = signup(user);
+        forged.put("roles", List.of("ROLE_ADMIN"));
+        forged.put("status", "APPROVED");
+        expect(request("POST", "/auth/signup", forged, null, null, true), 400);
+        var consent = signup(user);
+        consent.put("privacyAccepted", false);
+        expect(request("POST", "/auth/signup", consent, null, null, true), 400);
+        assertThat(availability("loginId", user)).isTrue();
+    }
+
+    @Test
+    void suspensionInvalidatesAllSessionsImmediatelyAndResumeRequiresNewLogin() throws Exception {
+        String user = newLogin();
+        String id = approved(user);
+        Login first = signIn(user, USER_PASSWORD);
+        Login second = signIn(user, USER_PASSWORD);
+        status(id, "SUSPENDED", "", 400);
+        status(id, "SUSPENDED", "관리 검토", 200);
+        expect(request("GET", "/auth/me", null, first.access(), null, false), 401);
+        expect(request("GET", "/auth/me", null, second.access(), null, false), 401);
+        expect(request("POST", "/auth/refresh", null, null, first.cookie(), true), 401);
+        assertThat(body(expect(login(user, USER_PASSWORD), 403)).path("code").asText()).isEqualTo("SUSPENDED");
+        assertThat(body(expect(request("GET", "/admin/users/" + id + "/approval-logs", null, admin.access(), null, false), 200))
+                .get(0).path("reason").asText()).isEqualTo("관리 검토");
+        status(id, "APPROVED", "", 200);
+        expect(request("GET", "/auth/me", null, second.access(), null, false), 401);
+        signIn(user, USER_PASSWORD);
+    }
+
+    @Test
+    void rejectionRequiresReasonAndCanBeReviewedAgain() throws Exception {
+        String user = newLogin();
+        expect(request("POST", "/auth/signup", signup(user), null, null, true), 201);
+        String id = find(user).path("id").asText();
+        status(id, "REJECTED", "   ", 400);
+        status(id, "REJECTED", "검토 반려", 200);
+        assertThat(body(expect(login(user, USER_PASSWORD), 403)).path("code").asText()).isEqualTo("REJECTED");
+        status(id, "APPROVED", "재검토", 200);
+        signIn(user, USER_PASSWORD);
+    }
+
+    @Test
+    void rotatesRefreshAndRevokesTheFamilyWhenPreviousTokenIsReused() throws Exception {
+        String user = newLogin();
+        approved(user);
+        Login before = signIn(user, USER_PASSWORD);
+        var refreshed = expect(request("POST", "/auth/refresh", null, null, before.cookie(), true), 200);
+        Login after = loginView(refreshed);
+        assertThat(after.cookie()).isNotEqualTo(before.cookie());
+        assertThat(after.access()).isNotEqualTo(before.access());
+        assertThat(refreshed.headers().firstValue("Set-Cookie").orElseThrow()).contains("HttpOnly", "SameSite=Strict", "Path=/api/v1/auth");
+        expect(request("GET", "/auth/me", null, after.access(), null, false), 200);
+        expect(request("POST", "/auth/refresh", null, null, before.cookie(), true), 401);
+        expect(request("GET", "/auth/me", null, after.access(), null, false), 401);
+        expect(request("POST", "/auth/refresh", null, null, after.cookie(), true), 401);
+    }
+
+    @Test
+    void serializesConcurrentRotationsAndDetectsReuse() throws Exception {
+        String user = newLogin();
+        approved(user);
+        Login signedIn = signIn(user, USER_PASSWORD);
+        var template = csrfRequest("POST", "/auth/refresh", null, null, signedIn.cookie(), true);
+        var first = http.sendAsync(template, HttpResponse.BodyHandlers.ofString());
+        var second = http.sendAsync(template, HttpResponse.BodyHandlers.ofString());
+        CompletableFuture.allOf(first, second).join();
+        assertThat(List.of(first.join().statusCode(), second.join().statusCode())).containsExactlyInAnyOrder(200, 401);
+        var issued = loginView(first.join().statusCode() == 200 ? first.join() : second.join());
+        expect(request("GET", "/auth/me", null, issued.access(), null, false), 401);
+    }
+
+    @Test
+    void logoutAndPasswordChangeRevokeSessions() throws Exception {
+        String user = newLogin();
+        approved(user);
+        Login first = signIn(user, USER_PASSWORD);
+        expect(request("POST", "/auth/logout", null, null, first.cookie(), false), 403);
+        expect(request("POST", "/auth/logout", null, null, first.cookie(), true), 204);
+        expect(request("GET", "/auth/me", null, first.access(), null, false), 401);
+        Login second = signIn(user, USER_PASSWORD);
+        Login third = signIn(user, USER_PASSWORD);
+        expect(request("PATCH", "/users/me/password", Map.of("currentPassword", USER_PASSWORD,
+                "newPassword", ADMIN_PASSWORD, "passwordConfirmation", ADMIN_PASSWORD), second.access(), null, false), 204);
+        expect(request("GET", "/auth/me", null, third.access(), null, false), 401);
+        expect(login(user, USER_PASSWORD), 401);
+        signIn(user, ADMIN_PASSWORD);
+    }
+
+    @Test
+    void roleChangesRevokeSessionsAndLastAdministratorRemainsActive() throws Exception {
+        status(adminId, "SUSPENDED", "권한 확인 테스트", 409);
+        expect(request("PUT", "/admin/users/" + adminId + "/roles", Map.of("roles", List.of("ROLE_USER")), admin.access(), null, false), 409);
+
+        String user = newLogin();
+        String id = approved(user);
+        Login regular = signIn(user, USER_PASSWORD);
+        expect(request("PUT", "/admin/users/" + id + "/roles", Map.of("roles", List.of("ROLE_USER", "ROLE_ADMIN")), admin.access(), null, false), 200);
+        expect(request("GET", "/auth/me", null, regular.access(), null, false), 401);
+        var promoted = signIn(user, USER_PASSWORD);
+        expect(request("GET", "/admin/dashboard", null, promoted.access(), null, false), 200);
+        expect(request("PUT", "/admin/users/" + id + "/roles", Map.of("roles", List.of("ROLE_USER")), admin.access(), null, false), 200);
+        expect(request("GET", "/auth/me", null, promoted.access(), null, false), 401);
+    }
+
+    @Test
+    void rejectsInvalidSignatureExpiredWrongAudienceAndWrongIssuer() throws Exception {
+        String user = newLogin();
+        approved(user);
+        Login signedIn = signIn(user, USER_PASSWORD);
+        String token = signedIn.access();
+        String[] parts = token.split("\\.");
+        String changed = (parts[2].charAt(0) == 'A' ? "B" : "A") + parts[2].substring(1);
+        expect(request("GET", "/auth/me", null, parts[0] + "." + parts[1] + "." + changed, null, false), 401);
+        var decoded = json.readTree(Base64.getUrlDecoder().decode(parts[1]));
+        for (String issue : List.of("expired", "audience", "issuer")) {
+            var claims = JwtClaimsSet.builder()
+                    .subject(decoded.path("sub").asText()).claim("sid", decoded.path("sid").asText())
+                    .claim("roles", List.of("ROLE_USER")).id(newLogin()).issuedAt(Instant.now().minusSeconds(90))
+                    .expiresAt(Instant.now().plusSeconds(issue.equals("expired") ? -10 : 60))
+                    .issuer(issue.equals("issuer") ? "another-service" : "moment-studio")
+                    .audience(List.of(issue.equals("audience") ? "other-client" : "moment-studio-web")).build();
+            var issued = encoder.encode(JwtEncoderParameters.from(JwsHeader.with(MacAlgorithm.HS256).build(), claims));
+            expect(request("GET", "/auth/me", null, issued.getTokenValue(), null, false), 401);
+        }
+    }
+
+    @Test
+    void requiresCsrfAndUsesExplicitCorsAllowlist() throws Exception {
+        expect(request("POST", LOGIN, Map.of("loginId", "phase1-admin", "password", ADMIN_PASSWORD), null, null, false), 403);
+        var preflight = HttpRequest.newBuilder(uri("/auth/login"))
+                .header("Origin", "https://untrusted.example.test").header("Access-Control-Request-Method", "POST")
+                .method("OPTIONS", HttpRequest.BodyPublishers.noBody()).build();
+        var denied = expect(http.send(preflight, HttpResponse.BodyHandlers.ofString()), 403);
+        assertThat(denied.headers().firstValue("Access-Control-Allow-Origin")).isEmpty();
+    }
+
+    private String approved(String login) throws Exception {
+        expect(request("POST", "/auth/signup", signup(login), null, null, true), 201);
+        String id = find(login).path("id").asText();
+        status(id, "APPROVED", "", 200);
+        return id;
+    }
+
+    private void status(String id, String status, String reason, int expected) throws Exception {
+        expect(request("PATCH", "/admin/users/" + id + "/status", Map.of("status", status, "reason", reason),
+                admin.access(), null, false), expected);
+    }
+
+    private JsonNode find(String login) throws Exception {
+        var result = body(expect(request("GET", "/admin/users?search=" + login, null, admin.access(), null, false), 200));
+        return StreamSupport.stream(result.path("items").spliterator(), false)
+                .filter(item -> login.equals(item.path("loginId").asText())).findFirst().orElseThrow();
+    }
+
+    private boolean availability(String type, String value) throws Exception {
+        return body(expect(request("GET", "/auth/availability?type=" + type + "&value=" + value, null, null, null, false), 200))
+                .path("available").asBoolean();
+    }
+
+    private String newLogin() { return "test-" + UUID.randomUUID().toString().substring(0, 12); }
+
+    private java.util.HashMap<String, Object> signup(String username) {
+        return new java.util.HashMap<>(Map.of("loginId", username, "email", username + "@example.test",
+                "password", USER_PASSWORD, "passwordConfirmation", USER_PASSWORD, "name", "테스트 회원",
+                "termsAccepted", true, "privacyAccepted", true, "termsVersion", "2026-12-03"));
+    }
+
+    private Login signIn(String user, String password) throws Exception { return loginView(expect(login(user, password), 200)); }
+
+    private HttpResponse<String> login(String user, String password) throws Exception {
+        return request("POST", LOGIN, Map.of("loginId", user, "password", password), null, null, true);
+    }
+
+    private Login loginView(HttpResponse<String> response) throws Exception {
+        JsonNode result = body(response);
+        return new Login(result.path("accessToken").asText(), cookie(response, "moment_refresh"), result.path("user"));
+    }
+
+    private HttpResponse<String> request(String method, String path, Object data, String bearer, String cookie, boolean csrf) throws Exception {
+        return http.send(csrfRequest(method, path, data, bearer, cookie, csrf), HttpResponse.BodyHandlers.ofString());
+    }
+
+    private HttpRequest csrfRequest(String method, String path, Object data, String bearer, String cookie, boolean csrf) throws Exception {
+        var builder = HttpRequest.newBuilder(uri(path));
+        if (bearer != null) builder.header("Authorization", "Bearer " + bearer);
+        if (csrf) {
+            var response = expect(request("GET", "/auth/csrf", null, null, null, false), 200);
+            builder.header("X-CSRF-TOKEN", body(response).path("csrfToken").asText());
+            String csrfCookie = cookie(response, "XSRF-TOKEN");
+            cookie = cookie == null ? csrfCookie : csrfCookie + "; " + cookie;
+        }
+        if (cookie != null) builder.header("Cookie", cookie);
+        if (data != null) builder.header("Content-Type", "application/json");
+        return builder.method(method, data == null ? HttpRequest.BodyPublishers.noBody()
+                : HttpRequest.BodyPublishers.ofString(json.writeValueAsString(data))).build();
+    }
+
+    private URI uri(String path) { return URI.create("http://127.0.0.1:" + port + "/api/v1" + path); }
+
+    private JsonNode body(HttpResponse<String> response) throws IOException { return json.readTree(response.body()); }
+
+    private static String cookie(HttpResponse<String> response, String name) {
+        return response.headers().allValues("Set-Cookie").stream().filter(value -> value.startsWith(name + "="))
+                .map(value -> value.split(";", 2)[0]).findFirst().orElseThrow();
+    }
+
+    private static HttpResponse<String> expect(HttpResponse<String> response, int status) {
+        assertThat(response.statusCode()).as("%s %s", response.request().method(), response.uri().getPath()).isEqualTo(status);
+        return response;
+    }
+}
