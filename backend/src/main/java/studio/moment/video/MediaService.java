@@ -148,11 +148,11 @@ class MediaService {
         return jdbc.queryForObject("""
                 select coalesce(sum(bytes), 0) from (
                     select m.bytes from tb_project_photo m join tb_video_project p on p.id = m.project_id
-                    where p.owner_id = ? and p.deleted_at is null and m.removed_at is null and m.expires_at > now()
+                    where p.owner_id = ? and p.kind = 'PROJECT' and p.deleted_at is null and m.removed_at is null and m.expires_at > now()
                     union all
                     select o.bytes from tb_video_output o join tb_video_job j on j.id = o.id
                     join tb_video_project p on p.id = j.project_id
-                    where p.owner_id = ? and p.deleted_at is null and o.deleted_at is null and o.expires_at > now()
+                    where p.owner_id = ? and p.kind = 'PROJECT' and p.deleted_at is null and o.deleted_at is null and o.expires_at > now()
                 ) usage
                 """, Long.class, owner, owner);
     }

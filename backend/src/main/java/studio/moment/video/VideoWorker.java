@@ -21,7 +21,7 @@ import studio.moment.common.ApiError;
 @Component
 class VideoWorker {
     private static final int WORKER_LOCK = 73610431;
-    private record Work(UUID id, UUID project, UUID owner, int seconds, VideoJobs.Aspect aspect, int count, String snapshot) {}
+    private record Work(UUID id, UUID project, UUID owner, int seconds, VideoJobs.Aspect aspect, int count, String snapshot, boolean shorts) {}
 
     private final DataSource source;
     private final JdbcTemplate jdbc;
@@ -68,10 +68,10 @@ class VideoWorker {
                               order by created_at, id limit 1 for update skip locked) next
                         join tb_video_project p on p.id = next.project_id
                         where j.id = next.id and p.deleted_at is null
-                        returning j.id, j.project_id, p.owner_id, j.seconds, j.aspect, j.total_photos, j.edit_snapshot::text
+                        returning j.id, j.project_id, p.owner_id, j.seconds, j.aspect, j.total_photos, j.edit_snapshot::text, j.shorts
                         """, (row, n) -> new Work(row.getObject(1, UUID.class), row.getObject(2, UUID.class),
                         row.getObject(3, UUID.class), row.getInt(4), VideoJobs.Aspect.valueOf(row.getString(5)),
-                        row.getInt(6), row.getString(7)));
+                        row.getInt(6), row.getString(7), row.getBoolean(8)));
                 if (!work.isEmpty()) render(work.getFirst());
             } finally {
                 try {
@@ -124,6 +124,7 @@ class VideoWorker {
     private void finish(Work work, Path result, long bytes) {
         transactions.executeWithoutResult(status -> {
             var policy = quota.lockPolicy(work.owner());
+            if (work.shorts() && !policy.administratorExemption()) throw ApiError.forbidden();
             if (!policy.administratorExemption() && bytes > policy.limits().maxStorageBytes() - media.ownerBytes(work.owner())) {
                 throw MediaService.limit("ACCOUNT_STORAGE_LIMIT", "완성 영상을 저장할 공간이 부족합니다.");
             }

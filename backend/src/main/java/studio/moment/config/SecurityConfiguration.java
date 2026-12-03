@@ -108,6 +108,7 @@ class SecurityConfiguration {
                         .requestMatchers(HttpMethod.PATCH, CHANGE_PASSWORD).authenticated()
                         .requestMatchers(HttpMethod.GET, "/api/v1/videos/*/preview", "/api/v1/videos/*/download").permitAll()
                         .requestMatchers(HttpMethod.HEAD, "/api/v1/videos/*/preview", "/api/v1/videos/*/download").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/api/v1/admin/shorts/projects/*/archive/*").permitAll()
                         .requestMatchers("/api/v1/admin/**").hasRole("ADMIN")
                         .requestMatchers("/api/v1/users/**", "/api/v1/projects/**", "/api/v1/jobs/**", "/api/v1/videos/**").hasRole("USER")
                         .anyRequest().denyAll())

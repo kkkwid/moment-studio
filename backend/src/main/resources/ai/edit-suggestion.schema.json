@@ -36,7 +36,7 @@
       "type": "object", "additionalProperties": false,
       "required": ["aspect", "quality", "fit", "music", "musicVolume", "originalVolume", "scenes"],
       "properties": {
-        "aspect": { "type": "string", "enum": ["LANDSCAPE", "PORTRAIT", "SQUARE"] },
+        "aspect": { "type": "string", "enum": ["LANDSCAPE", "PORTRAIT", "SQUARE", "SOCIAL"] },
         "quality": { "type": "string", "enum": ["HD", "FHD"] },
         "fit": { "type": "string", "enum": ["FIT", "CROP", "BLUR"] },
         "music": { "type": "string", "enum": ["NONE", "AMBIENT", "PULSE"] },

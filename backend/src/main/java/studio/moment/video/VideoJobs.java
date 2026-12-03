@@ -18,7 +18,7 @@ import studio.moment.common.ApiError;
 @Service
 class VideoJobs {
     enum Aspect {
-        LANDSCAPE(1280, 720), PORTRAIT(720, 1280), SQUARE(720, 720);
+        LANDSCAPE(1280, 720), PORTRAIT(720, 1280), SQUARE(720, 720), SOCIAL(720, 900);
         final int width;
         final int height;
         Aspect(int width, int height) { this.width = width; this.height = height; }
@@ -39,7 +39,7 @@ class VideoJobs {
             select j.*, case when o.deleted_at is null and o.expires_at > now() then o.expires_at end as expires_at
             from tb_video_job j join tb_video_project p on p.id = j.project_id
             left join tb_video_output o on o.id = j.id
-            where p.owner_id = ? and p.deleted_at is null
+            where p.owner_id = ? and p.kind = ? and p.deleted_at is null
             """;
 
     private final JdbcTemplate jdbc;
@@ -61,13 +61,22 @@ class VideoJobs {
     }
 
     List<Job> list(UUID owner, UUID project) {
-        projects.get(owner, project);
-        return jdbc.query(ROWS + " and j.project_id = ? order by j.created_at desc, j.id limit 30", JOB, owner, project);
+        return list(owner, project, ProjectService.Kind.PROJECT);
+    }
+
+    List<Job> list(UUID owner, UUID project, ProjectService.Kind kind) {
+        projects.get(owner, project, kind);
+        return jdbc.query(ROWS + " and j.project_id = ? order by j.created_at desc, j.id limit ?",
+                JOB, owner, kind.name(), project, kind == ProjectService.Kind.SHORTS ? 100 : 30);
     }
 
     Job get(UUID owner, UUID id) {
-        return jdbc.query(ROWS + " and j.id = ?", JOB, owner, id).stream().findFirst()
-                .orElseThrow(() -> new ApiError(404, "JOB_NOT_FOUND", "영상 생성 작업을 찾을 수 없습니다."));
+        return get(owner, id, ProjectService.Kind.PROJECT);
+    }
+
+    Job get(UUID owner, UUID id, ProjectService.Kind kind) {
+        return jdbc.query(ROWS + " and j.id = ?", JOB, owner, kind.name(), id).stream().findFirst()
+                .orElseThrow(VideoJobs::jobMissing);
     }
 
     @Transactional
@@ -131,18 +140,73 @@ class VideoJobs {
         }
         if (plan != null) plan.validateSources(plans.sources(project));
         guard.requireDisk(plan == null ? PhotoRenderer.reserve(request.seconds(), usage.count()) : EditRenderer.reserve(plan));
-        jdbc.execute("select pg_advisory_xact_lock(73610430)");
-        Long pending = jdbc.queryForObject("select count(*) from tb_video_job where status in ('QUEUED','RENDERING')", Long.class);
-        if (pending >= 20) throw new ApiError(429, "RENDER_QUEUE_FULL", "영상 생성 대기열이 가득 찼습니다.");
+        requireQueueCapacity(1);
+        var job = insert(project, request, plan, plan == null ? usage.count() : plan.scenes().size(), false);
+        projects.touch(project);
+        return get(owner, job);
+    }
+
+    @Transactional
+    public List<Job> enqueueShorts(UUID owner, UUID project, List<EditPlan> edits) {
+        var policy = quota.lockPolicy(owner);
+        if (!policy.administratorExemption()) throw ApiError.forbidden();
+        projects.get(owner, project, ProjectService.Kind.SHORTS);
+        projects.requireIdle(project);
+        return enqueueShortsLocked(owner, project, edits);
+    }
+
+    @Transactional
+    public Job retryShort(UUID owner, UUID project, UUID id) {
+        var policy = quota.lockPolicy(owner);
+        if (!policy.administratorExemption()) throw ApiError.forbidden();
+        projects.get(owner, project, ProjectService.Kind.SHORTS);
+        projects.requireIdle(project);
+        var previous = get(owner, id, ProjectService.Kind.SHORTS);
+        if (!previous.projectId().equals(project)) throw jobMissing();
+        if (!List.of("FAILED", "CANCELLED").contains(previous.status())) {
+            throw new ApiError(409, "JOB_NOT_RETRYABLE", "실패하거나 취소된 작업만 다시 시작할 수 있습니다.");
+        }
+        return enqueueShortsLocked(owner, project, List.of(shortSnapshot(id))).getFirst();
+    }
+
+    EditPlan shortSnapshot(UUID id) {
+        return EditPlan.decode(json, jdbc.queryForObject("select edit_snapshot::text from tb_video_job where id = ? and shorts",
+                String.class, id));
+    }
+
+    private List<Job> enqueueShortsLocked(UUID owner, UUID project, List<EditPlan> edits) {
+        var sources = plans.sources(project);
+        for (var plan : edits) plan.validateSources(sources);
+        guard.requireDisk(edits.stream().mapToLong(EditRenderer::reserve).sum());
+        requireQueueCapacity(edits.size());
+        var queued = new java.util.ArrayList<Job>();
+        for (var plan : edits) {
+            UUID job = insert(project, planRequest(plan), plan, plan.scenes().size(), true);
+            queued.add(get(owner, job, ProjectService.Kind.SHORTS));
+        }
+        projects.touch(project);
+        return queued;
+    }
+
+    private UUID insert(UUID project, Request request, EditPlan plan, long scenes, boolean shorts) {
         UUID id = UUID.randomUUID();
         jdbc.update("""
-                insert into tb_video_job(id, project_id, status, seconds, aspect, total_photos, edit_snapshot, duration_ms)
-                values (?, ?, 'QUEUED', ?, ?, ?, cast(? as jsonb), ?)
-                """, id, project, request.seconds(), request.aspect().name(),
-                plan == null ? usage.count() : plan.scenes().size(), plan == null ? null : plan.encode(json),
-                plan == null ? null : plan.durationMs());
-        projects.touch(project);
-        return get(owner, id);
+                insert into tb_video_job(id, project_id, status, seconds, aspect, total_photos, edit_snapshot,
+                                         duration_ms, shorts, created_at)
+                values (?, ?, 'QUEUED', ?, ?, ?, cast(? as jsonb), ?, ?, clock_timestamp())
+                """, id, project, request.seconds(), request.aspect().name(), scenes, plan == null ? null : plan.encode(json),
+                plan == null ? null : plan.durationMs(), shorts);
+        return id;
+    }
+
+    private void requireQueueCapacity(int count) {
+        jdbc.execute("select pg_advisory_xact_lock(73610430)");
+        Long pending = jdbc.queryForObject("select count(*) from tb_video_job where status in ('QUEUED','RENDERING')", Long.class);
+        if (pending + count > 20) throw new ApiError(429, "RENDER_QUEUE_FULL", "영상 생성 대기열이 가득 찼습니다.");
+    }
+
+    static ApiError jobMissing() {
+        return new ApiError(404, "JOB_NOT_FOUND", "영상 생성 작업을 찾을 수 없습니다.");
     }
 
     @Transactional
@@ -164,7 +228,7 @@ class VideoJobs {
         return jdbc.queryForObject("""
                 select count(*) filter (where j.created_at >= ?), count(*) from tb_video_job j
                 join tb_video_project p on p.id = j.project_id
-                where p.owner_id = ? and j.created_at >= ? and j.status in ('QUEUED','RENDERING','COMPLETED')
+                where p.owner_id = ? and p.kind = 'PROJECT' and j.created_at >= ? and j.status in ('QUEUED','RENDERING','COMPLETED')
                 """, (r, n) -> new Usage(photoAndVideoBytes, r.getLong(1), r.getLong(2)), day, owner, month);
     }
 
