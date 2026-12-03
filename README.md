@@ -1,39 +1,79 @@
 # Moment Studio
 
-AI 영상 편집 및 숏폼 자동 생성 플랫폼
+사진과 동영상을 편집해 MP4를 만들고, 관리자 Shorts Studio에서 30~60초짜리 숏폼을 생성할 수 있습니다. 내 PC에서 실행하면 운영 서버나 OpenAI API 키 없이 영상 제작과 다운로드를 사용할 수 있습니다. [개발 현황](docs/TASKS.md)
 
-JPG·PNG·HEIC·HEIF 사진과 MP4·MOV 동영상을 편집해 MP4를 제작할 수 있습니다. PHASE 4에서는 AI 편집 제안 형식과 검증을 추가했고, PHASE 5에서는 관리자용 Shorts Studio의 파일 업로드와 클립 생성 기능을 구현했습니다. [개발 현황](docs/TASKS.md)
+- [Windows 설치와 IntelliJ 터미널](#windows-설치와-intellij-터미널)
+- [처음 실행과 접속 문제](#처음-실행과-접속-문제)
+- [코드 수정 반영](#코드-수정-반영)
+- [Cloudflare로 개발 화면 공유](#cloudflare로-개발-화면-공유)
+- [영상 만들기와 해상도](#영상-만들기와-해상도)
+- [운영 배포와 업데이트](#운영-배포와-업데이트)
 
-## 로컬 실행
+## Windows 설치와 IntelliJ 터미널
 
-Git, Docker Engine 또는 Docker Desktop, Docker Compose v2, OpenSSL이 필요합니다. 저장소 루트에서 다음 명령을 실행하세요.
+1. Git Bash를 제공하는 [Git for Windows](https://gitforwindows.org/)와 [Docker Desktop](https://docs.docker.com/desktop/setup/install/windows-install/)을 설치합니다.
+2. Docker Desktop 설치 화면에서 현재 계정으로만 사용할 경우 **Per-user installation**을 선택합니다. WSL로 실행할 경우 백엔드는 **WSL 2**를 선택합니다.
+3. 설치 중 **Virtual Machine Platform**이 꺼져 있다는 메시지가 나오면 **관리자 권한 Windows PowerShell**에서 다음 명령을 실행하고 Windows를 재부팅합니다. 그 뒤 Docker Desktop 설치를 다시 실행합니다. 회사나 학교 PC에서 관리자 권한이 제한되어 있으면 PC 관리자에게 기능 활성화를 요청합니다. [Microsoft WSL 설치 안내](https://learn.microsoft.com/windows/wsl/install)
 
-```sh
-./scripts/init-local.sh
-./scripts/start.sh
+   ```powershell
+   wsl --install
+   ```
+
+4. Docker Desktop을 열어 엔진이 실행될 때까지 기다립니다. 설치 시간은 PC와 네트워크에 따라 달라지고, 프로젝트 첫 실행에서는 이미지와 의존성 다운로드도 진행됩니다.
+5. IntelliJ에서 프로젝트를 열고 **Settings → Tools → Terminal → Shell path**를 아래 예시처럼 설정한 다음 새 터미널 탭을 엽니다. Git을 다른 경로에 설치했다면 그 위치의 `bash.exe`를 사용합니다. IntelliJ 밖에서 프로젝트 폴더를 연 Git Bash도 사용할 수 있습니다.
+
+   ```text
+   "C:\Program Files\Git\bin\bash.exe" --login -i
+   ```
+
+IntelliJ의 **Terminal**은 Git Bash나 PowerShell을 열 수 있는 창입니다. 프롬프트가 `PS C:\...`로 시작하면 PowerShell을 사용 중입니다. 이 문서의 `bash` 명령은 Git Bash에, `powershell` 명령은 Windows PowerShell에 입력하세요.
+
+macOS 또는 Linux에서는 Git과 OpenSSL, Docker Desktop 또는 Docker Engine 및 Compose v2를 준비한 뒤 아래 Git Bash 섹션의 명령을 터미널에서 그대로 사용합니다.
+
+## 처음 실행과 접속 문제
+
+Docker Desktop이 실행 중인지 확인하고, **저장소 루트**에서 Git Bash를 엽니다. `README.md`와 `docker-compose.yml`이 있는 폴더입니다.
+
+```bash
+docker info
+docker compose version
+bash ./scripts/init-local.sh
+bash ./scripts/start.sh
 ```
 
-개인 PC에서 [http://localhost:3000/login](http://localhost:3000/login)을 엽니다. `.env.local`의 `ADMIN_LOGIN_ID`와 `ADMIN_PASSWORD`를 사용해 첫 로그인 후 비밀번호를 변경합니다. 이후 `ADMIN_BOOTSTRAP_ENABLED=false`로 설정하고 초기 비밀번호를 제거할 수 있습니다. 기존 계정과 데이터는 PostgreSQL 볼륨에 남습니다.
+`init-local.sh`는 최초 한 번 `.env.local`을 생성합니다. `start.sh`는 프런트엔드·백엔드·PostgreSQL을 한 번에 기동하고 서비스가 준비될 때까지 기다립니다. 기동이 완료되면 [http://127.0.0.1:3000/login](http://127.0.0.1:3000/login)을 엽니다. Docker 앱은 백그라운드에서 실행되므로 명령이 끝난 뒤 Git Bash 탭을 닫아도 계속 접속할 수 있습니다.
 
-일반 회원은 가입을 신청합니다. 관리자가 **관리자 → 회원 관리**에서 해당 계정을 승인하면 회원이 다시 로그인할 수 있습니다. 상태 변경에는 이력이 남고 정지된 계정의 세션은 즉시 폐기됩니다.
+**첫 로그인**에는 `.env.local`의 `ADMIN_LOGIN_ID`와 `ADMIN_PASSWORD`를 사용하고 화면 안내에 따라 비밀번호를 변경합니다. 다음 로그인부터는 변경한 비밀번호를 사용합니다. 가입과 비밀번호 변경에는 **8자 이상, UTF-8 기준 최대 72바이트**가 필요합니다. 첫 비밀번호 변경 후 `ADMIN_BOOTSTRAP_ENABLED=false`로 저장하고 초기 `ADMIN_PASSWORD` 값을 비워도 됩니다. `.env.local`의 비밀번호와 JWT 키는 공유하거나 커밋하지 마세요.
 
-승인된 계정에서 **프로젝트 → 프로젝트 만들기**를 선택하고 원본을 올립니다. **장면 편집**에서 순서, 길이, 동영상 구간, 자막, 음악 및 화면 스타일을 정할 수 있습니다. 생성 후 미리보기와 MP4 다운로드를 이용합니다. 관리자는 **관리자 → 영상 이용 정책** 및 회원 관리 화면에서 한도를 설정합니다.
+**화면이 열리지 않으면** Git Bash에서 서비스 상태와 백엔드 로그를 확인합니다.
 
-관리자 계정으로 **관리자 → Shorts Studio**에서 원본 동영상을 한 개 올리고 30~60초 클립 여러 개를 만들 수 있습니다. **균등 구간 제안**을 사용하거나 시작과 길이를 직접 지정하고, 자막과 화면 맞춤을 정한 뒤 MP4 또는 ZIP을 다운로드합니다.
-
-```sh
+```bash
 docker compose --env-file .env.local ps
-docker compose --env-file .env.local logs -f backend
-./scripts/stop.sh
+docker compose --env-file .env.local logs --tail=80 backend
+curl -fsS http://127.0.0.1:3000/healthz
 ```
 
-## IntelliJ에서 수정한 코드 확인
+- `docker info`에 엔진 연결 오류가 나오면 Docker Desktop을 열고 엔진이 준비된 뒤 다시 시도하세요.
+- `/healthz`가 `{"status":"UP"}`을 반환하면 브라우저에서 `/login`을 엽니다.
+- 3000번 포트가 사용 중이면 `.env.local`에 `WEB_PORT=3001`을 설정하고 `bash ./scripts/start.sh`를 다시 실행한 다음 [http://127.0.0.1:3001/login](http://127.0.0.1:3001/login)을 엽니다. 이후 Vite 프록시와 Cloudflare 터널도 3001번을 가리키도록 설정합니다.
 
-Windows에서는 IntelliJ 터미널 탭을 Git Bash로 열고 아래의 명령을 실행합니다.
+**앱 전체를 중지**하려면 `bash ./scripts/stop.sh`를 실행합니다. PostgreSQL과 영상 저장 볼륨은 유지되므로 다음에 `bash ./scripts/start.sh`로 다시 시작할 수 있습니다.
 
-**Docker 화면을 다시 빌드할 때** 저장소 루트에서 `bash ./scripts/start.sh`를 다시 실행하고 [http://127.0.0.1:3000/login](http://127.0.0.1:3000/login)을 새로고침하세요. Java, Spring 설정, React 배포 화면의 변경을 이 방법으로 확인할 수 있습니다. PostgreSQL 볼륨이 유지됩니다.
+## 코드 수정 반영
 
-**React 화면을 수정할 때마다 바로 확인하려면** Node.js 24를 설치합니다. 저장소 루트의 `.env.local`에 `CORS_ALLOWED_ORIGINS=http://127.0.0.1:5173`을 설정하고 `bash ./scripts/start.sh`를 실행해 Docker의 API를 시작하세요. 새 IntelliJ Git Bash 터미널에서 다음을 실행합니다.
+### Docker로 실행한 화면
+
+GitHub에서 변경사항을 받으려면 로컬 `main`에서 `git pull --ff-only`를 실행합니다. 소스나 `.env.local`을 수정한 뒤에는 저장소 루트에서 다음 명령을 실행하고 브라우저를 새로고침하세요.
+
+```bash
+bash ./scripts/start.sh
+```
+
+이 방법은 Java 코드, Spring 설정, React 배포 화면을 모두 반영합니다.
+
+### React 변경을 저장할 때마다 확인
+
+Node.js 24 LTS를 설치하고 위 방법으로 Docker 앱을 켭니다. `.env.local`의 기존 `CORS_ALLOWED_ORIGINS`에 `http://127.0.0.1:5173`을 한 줄로 등록하고, 값을 바꿨다면 Docker 앱을 다시 실행합니다. 새 **Git Bash** 탭에서 다음을 실행하세요.
 
 ```bash
 cd frontend
@@ -41,7 +81,71 @@ npm ci
 API_PROXY_TARGET=http://127.0.0.1:3000 npm run dev -- --port 5173
 ```
 
-[http://127.0.0.1:5173/login](http://127.0.0.1:5173/login)을 열고 `frontend/src/`의 파일을 저장하면 Vite가 수정된 화면을 반영합니다. Java 파일을 수정하면 저장소 루트에서 `bash ./scripts/start.sh`를 다시 실행하세요. 이후 브라우저는 계속 5173 주소를 사용합니다. Docker를 3001로 실행 중이면 위 명령의 `API_PROXY_TARGET`을 `http://127.0.0.1:3001`로 맞춥니다. Vite를 종료하려면 그 터미널에서 Ctrl+C를 누릅니다.
+[http://127.0.0.1:5173/login](http://127.0.0.1:5173/login)을 열고 `frontend/src/` 아래 파일을 저장하면 Vite가 화면을 갱신합니다. Docker 포트를 3001로 바꿨다면 `API_PROXY_TARGET`도 3001로 맞추세요. Java나 백엔드 설정 변경은 저장소 루트에서 Docker 앱을 다시 빌드해야 적용됩니다.
+
+**5173 화면을 쓰는 동안 Vite 터미널을 열어두세요.** Ctrl+C 또는 터미널 종료 시 5173번 개발 서버가 중지됩니다. Docker 앱은 3000번에서 계속 실행됩니다.
+
+## Cloudflare로 개발 화면 공유
+
+Cloudflare Quick Tunnel은 내 PC의 개발 화면에 무료 임시 HTTPS 주소를 붙입니다. 개발 확인에는 별도 도메인 구매가 필요 없으며, 브라우저에서 접속할 수 있는 사람이 늘어나므로 테스트 계정과 테스트 파일을 사용하세요. [Quick Tunnel 안내](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/do-more-with-tunnels/trycloudflare/)
+
+1. Docker 앱이 [로컬 로그인 화면](http://127.0.0.1:3000/login)에서 열리는지 확인합니다.
+2. **일반 Windows PowerShell**에서 설치합니다. IntelliJ 밖에서 실행해도 됩니다. 설치 중 Windows가 관리자 승인을 요청하면 안내를 따릅니다.
+
+   ```powershell
+   winget install --id Cloudflare.cloudflared --exact
+   ```
+
+3. 설치 후 새 PowerShell을 열고 다음 명령을 실행합니다. 터널 실행에는 관리자 권한이 필요하지 않습니다.
+
+   ```powershell
+   cloudflared tunnel --url http://127.0.0.1:3000
+   ```
+
+4. 출력의 `Your quick Tunnel has been created!` 아래에 나오는 실제 `https://…trycloudflare.com` 주소를 복사해 브라우저에서 엽니다. 공유하는 동안 Docker 앱과 터널 PowerShell을 실행 상태로 둡니다.
+
+### CORS와 쿠키 설정
+
+터널 주소에서 로그인, 새로고침 후 로그인 유지, 업로드까지 확인하세요. 모두 동작하면 현재 CORS 값으로 사용할 수 있습니다. 브라우저에서 CORS 오류가 표시되면 **기존 `CORS_ALLOWED_ORIGINS` 줄에** 실제 HTTPS 주소를 쉼표로 이어 붙입니다. 값에는 프로토콜·호스트·필요한 포트만 넣고 `/login` 같은 경로나 마지막 슬래시는 빼세요.
+
+```dotenv
+CORS_ALLOWED_ORIGINS=http://127.0.0.1:5173,https://your-tunnel.trycloudflare.com
+```
+
+위 줄의 `your-tunnel.trycloudflare.com`은 PowerShell에 표시된 주소로 바꿉니다. 허용할 로컬 주소가 더 있다면 같은 줄에 두세요. 외부 HTTPS에서 로그인 테스트를 할 때는 기존 `COOKIE_SECURE` 값도 `true`로 바꿔 Secure 쿠키를 사용하세요. `.env.local`을 수정하면 **Git Bash에서 `bash ./scripts/start.sh`**로 반영합니다.
+
+### 공유 종료
+
+터널 PowerShell에서 **Ctrl+C**를 누르거나 창을 닫으면 외부 접속이 종료됩니다. Docker 앱은 로컬 주소에서 계속 사용할 수 있습니다. 이전 터널 주소가 CORS 목록에 남아 있어도 터널이 다시 열리지는 않습니다.
+
+정리하려면 `.env.local`의 쉼표 목록에서 임시 주소만 지우고, 터널 테스트용으로 바꾼 `COOKIE_SECURE`를 로컬 기본값인 `false`로 돌립니다. 그런 다음 `bash ./scripts/start.sh`를 실행합니다. 터널을 다시 열면 새 주소가 발급될 수 있으므로 CORS를 사용 중이면 예전 주소를 새 주소로 교체하세요.
+
+## 영상 만들기와 해상도
+
+1. 일반 회원은 가입 신청 후 관리자의 승인을 받아 다시 로그인합니다. 관리자는 **관리자 → 회원 관리** 또는 대시보드의 **전체 회원·승인 대기·승인 완료·이용 정지** 카드에서 해당 목록으로 들어갑니다.
+2. **프로젝트 → 프로젝트 만들기 → 원본 미디어**에서 파일을 선택하거나 복사한 사진·스크린샷을 **Ctrl+V**(Windows) 또는 **Cmd+V**(macOS)로 붙여넣습니다. 웹 사진은 브라우저에서 **이미지 복사**를 선택한 뒤 붙여넣으세요.
+3. **장면 편집**에서 순서, 길이, 동영상 구간, 자막, 음악과 화면 스타일을 정하고 MP4를 생성합니다. 생성 후 미리보기 또는 다운로드를 선택합니다.
+
+| 방식 | 가로 16:9 | 세로 9:16 |
+| --- | --- | --- |
+| 기본 사진 영상 생성 또는 HD 720p | 1280×720 | 720×1280 |
+| 장면 편집 또는 Shorts Studio에서 FHD 1080p 선택 | 1920×1080 | 1080×1920 |
+
+관리자는 **관리자 → Shorts Studio**에서 원본 영상 하나로 30~60초 클립을 여러 개 만들 수 있습니다. **균등 구간 제안**을 적용하거나 구간과 자막을 직접 지정한 다음, 개별 MP4나 ZIP으로 받습니다. AI 음성 인식과 영상 내용 기반 하이라이트는 후속 작업입니다.
+
+## 운영 배포와 업데이트
+
+PHASE 7에서 운영용 HTTPS와 백업·복구 구성을 준비했습니다. 실제 운영 전에는 VPS, 도메인, 외부 백업 비용을 확인하고 승인받습니다. 월 3만 원은 목표 예산입니다. [비용 계획](docs/COST.md)
+
+운영 서버가 준비된 후에는 GitHub 검사를 통과한 커밋을 릴리스로 선택합니다. 영상 대기·생성 작업을 완료시키고 DB 변경이 있으면 백업을 확인한 뒤 새 이미지로 업데이트합니다.
+
+```bash
+./scripts/release.sh build /etc/moment-studio/production.env
+./scripts/release.sh deploy /etc/moment-studio/production.env
+./scripts/release.sh status /etc/moment-studio/production.env
+```
+
+운영 설정에 `MOMENT_RELEASE`로 빌드할 커밋의 전체 SHA를 지정합니다. 배포 후 공개 주소의 `/healthz`, 로그인, 영상 다운로드를 확인하세요. 관리자 화면에서 공지, 신규 가입 허용, 영상 점검 모드를 바꾸면 저장 즉시 적용됩니다. [운영 배포 절차](docs/DEPLOYMENT.md) · [백업·복구](docs/RECOVERY.md)
 
 ## 개발 및 테스트
 
@@ -64,5 +168,3 @@ cd ..
 - [REST API](docs/API.md) · [역할](docs/ROLE_MATRIX.md) · [이용 정책](docs/USAGE_POLICY.md) · [보안](docs/SECURITY.md) · [Secret](docs/SECRETS.md)
 - [영상 엔진](docs/VIDEO_ENGINE.md) · [Shorts Studio](docs/SHORTS_STUDIO.md) · [비용 계획](docs/COST.md)
 - [CI/CD](docs/CICD.md) · [배포](docs/DEPLOYMENT.md) · [복구](docs/RECOVERY.md) · [변경 이력](docs/CHANGELOG.md)
-
-운영 배포는 PHASE 7에서 HTTPS, 복구 리허설, 실제 사용량과 비용을 검증한 뒤 사용자 승인 후 진행합니다.
