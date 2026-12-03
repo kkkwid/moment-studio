@@ -391,6 +391,108 @@ class AuthenticationTest {
     }
 
     @Test
+    void shortsProjectsRequireAdministratorRightsAndAnEligibleSource() throws Exception {
+        String memberLogin = newLogin();
+        approved(memberLogin);
+        String member = signIn(memberLogin, USER_PASSWORD).access();
+        String root = "/admin/shorts/projects";
+        expect(request("GET", root, null, member, null, false), 403);
+        expect(request("POST", root, Map.of("title", "숏폼", "rightsConfirmed", false),
+                admin.access(), null, false), 400);
+        var created = body(expect(request("POST", root, Map.of("title", "숏폼", "rightsConfirmed", true),
+                admin.access(), null, false), 201));
+        String id = created.path("id").asText();
+        String project = root + "/" + id;
+        expect(request("GET", "/projects/" + id, null, admin.access(), null, false), 404);
+        expect(request("GET", project, null, member, null, false), 403);
+        expect(http.send(upload(project + "/source", photo(33), admin.access()),
+                HttpResponse.BodyHandlers.ofString()), 422);
+        byte[] source = shortsMovie();
+        var uploaded = body(expect(http.send(upload(project + "/source", source, admin.access()),
+                HttpResponse.BodyHandlers.ofString()), 201));
+        assertThat(uploaded.path("durationMs").asInt()).isEqualTo(62_000);
+        expect(http.send(upload(project + "/source", source, admin.access()),
+                HttpResponse.BodyHandlers.ofString()), 409);
+        var details = body(expect(request("GET", project, null, admin.access(), null, false), 200));
+        assertThat(details.path("source").path("id").asText()).isEqualTo(uploaded.path("id").asText());
+    }
+
+    @Test
+    void rendersMultipleVerticalShortsAndDownloadsAnAuthorizedZip() throws Exception {
+        String root = "/admin/shorts/projects";
+        String projectId = body(expect(request("POST", root, Map.of("title", "숏폼 두 개", "rightsConfirmed", true),
+                admin.access(), null, false), 201)).path("id").asText();
+        String base = root + "/" + projectId;
+        expect(http.send(upload(base + "/source", shortsMovie(), admin.access()), HttpResponse.BodyHandlers.ofString()), 201);
+        var cuts = body(expect(request("POST", base + "/suggest", Map.of("seconds", 30), admin.access(), null, false), 200));
+        assertThat(cuts.size()).isEqualTo(2);
+        assertThat(cuts.get(0).path("start").asInt()).isZero();
+        assertThat(cuts.get(1).path("start").asInt()).isEqualTo(320);
+        var settings = Map.of("aspect", "PORTRAIT", "quality", "HD", "fit", "CROP");
+        var invalid = Map.of("settings", settings, "cuts", List.of(Map.of("start", 400, "length", 300, "caption", "")));
+        expect(request("POST", base + "/clips", invalid, admin.access(), null, false), 400);
+        var queued = body(expect(request("POST", base + "/clips", Map.of("settings", settings, "cuts", cuts),
+                admin.access(), null, false), 202));
+        assertThat(queued.size()).isEqualTo(2);
+        var ids = List.of(queued.get(0).path("id").asText(), queued.get(1).path("id").asText());
+        for (String id : ids) expect(request("GET", "/jobs/" + id, null, admin.access(), null, false), 404);
+
+        boolean done = false;
+        for (int attempt = 0; attempt < 180; attempt++) {
+            var detail = body(expect(request("GET", base, null, admin.access(), null, false), 200));
+            var states = StreamSupport.stream(detail.path("clips").spliterator(), false)
+                    .map(job -> job.path("status").asText()).toList();
+            assertThat(states).doesNotContain("FAILED");
+            if (states.equals(List.of("COMPLETED", "COMPLETED"))) {
+                done = true;
+                break;
+            }
+            Thread.sleep(250);
+        }
+        assertThat(done).isTrue();
+        var edit = body(expect(request("GET", base + "/clips/" + ids.getFirst() + "/edit", null, admin.access(), null, false), 200));
+        assertThat(edit.path("cut").path("length").asInt()).isEqualTo(300);
+        for (String clip : ids) {
+            var video = inspectOutput(downloadVideo(clip, admin.access()));
+            assertThat(video.path("streams").get(0).path("width").asInt()).isEqualTo(720);
+            assertThat(video.path("streams").get(0).path("height").asInt()).isEqualTo(1280);
+            assertThat(video.path("format").path("duration").asDouble())
+                    .isCloseTo(30, org.assertj.core.data.Offset.offset(0.05));
+        }
+
+        String memberLogin = newLogin();
+        approved(memberLogin);
+        String member = signIn(memberLogin, USER_PASSWORD).access();
+        expect(request("GET", "/videos/" + ids.getFirst() + "/download", null, member, null, false), 404);
+        String archive = base + "/archive/" + ids.getFirst() + "?clips=" + ids.get(0) + "&clips=" + ids.get(1);
+        expect(request("GET", archive, null, null, null, false), 401);
+        var granted = expect(request("POST", base + "/archive-ticket", Map.of("clips", ids), admin.access(), null, false), 204);
+        String ticket = cookie(granted, "moment_shorts_archive");
+        var download = http.send(HttpRequest.newBuilder(uri(archive)).header("Cookie", ticket).GET().build(),
+                HttpResponse.BodyHandlers.ofByteArray());
+        assertThat(download.statusCode()).isEqualTo(200);
+        assertThat(download.headers().firstValue("Content-Type").orElseThrow()).startsWith("application/zip");
+        try (var zip = new java.util.zip.ZipInputStream(new java.io.ByteArrayInputStream(download.body()))) {
+            assertThat(zip.getNextEntry().getName()).isEqualTo("short-01.mp4");
+            assertThat(zip.readAllBytes()).isNotEmpty();
+            assertThat(zip.getNextEntry().getName()).isEqualTo("short-02.mp4");
+            assertThat(zip.readAllBytes()).isNotEmpty();
+            assertThat(zip.getNextEntry()).isNull();
+        }
+    }
+
+    private static byte[] shortsMovie() throws Exception {
+        var file = java.nio.file.Files.createTempFile(TEST_STORAGE, "shorts-source-", ".mp4");
+        var process = new ProcessBuilder("ffmpeg", "-nostdin", "-loglevel", "error", "-y",
+                "-f", "lavfi", "-i", "color=c=green:size=160x120:rate=15",
+                "-t", "62", "-c:v", "libx264", "-threads", "2", file.toString())
+                .redirectError(ProcessBuilder.Redirect.DISCARD).start();
+        assertThat(process.waitFor(10, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+        assertThat(process.exitValue()).isZero();
+        return java.nio.file.Files.readAllBytes(file);
+    }
+
+    @Test
     void validatesStructuredAiSuggestionsWithoutSavingOrRendering() throws Exception {
         String login = newLogin();
         String memberId = approved(login);

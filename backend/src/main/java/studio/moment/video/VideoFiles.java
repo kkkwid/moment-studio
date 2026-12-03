@@ -22,6 +22,9 @@ class VideoFiles {
             select p.owner_id from tb_video_output o join tb_video_job j on j.id = o.id
             join tb_video_project p on p.id = j.project_id
             where o.id = ? and o.deleted_at is null and o.expires_at > now() and p.deleted_at is null
+              and (p.kind = 'PROJECT' or exists (
+                  select 1 from tb_user_role r where r.user_id = p.owner_id and r.role_code = 'ROLE_ADMIN'
+              ))
             """;
 
     private final JdbcTemplate jdbc;
@@ -48,8 +51,12 @@ class VideoFiles {
     }
 
     Path forTicket(String token, UUID video) {
+        return ownedFile(ticketOwner(token, video), video);
+    }
+
+    UUID ticketOwner(String token, UUID video) {
         if (token == null || token.length() != 43) throw ApiError.unauthorized();
-        UUID owner = jdbc.query("""
+        return jdbc.query("""
                 select s.user_id from tb_video_ticket t join tb_auth_session s on s.session_id = t.session_id
                 join tb_user u on u.user_id = s.user_id
                 where t.token_hash = ? and t.video_id = ? and t.expires_at > now()
@@ -57,7 +64,6 @@ class VideoFiles {
                     and u.user_status = 'APPROVED' and not u.password_change_required
                 """, (row, n) -> row.getObject(1, UUID.class), hash(token), video).stream().findFirst()
                 .orElseThrow(ApiError::unauthorized);
-        return ownedFile(owner, video);
     }
 
     Path ownedFile(UUID owner, UUID video) {

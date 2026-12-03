@@ -55,6 +55,10 @@ class SourceInspector {
                 if (VIDEO_BRANDS.contains(brand)) return movie(file, brand.equals("qt  ") ? "mov" : "mp4");
                 throw invalidSource();
             }
+            if (signature.length >= 4 && java.nio.ByteBuffer.wrap(signature).getInt() == 0x1a45dfa3) {
+                String format = new String(signature, StandardCharsets.US_ASCII).contains("webm") ? "webm" : "mkv";
+                return movie(file, format);
+            }
             return new Metadata(checkedImage(file), null, false);
         } catch (IOException | IllegalArgumentException error) {
             throw invalidSource();
@@ -79,10 +83,11 @@ class SourceInspector {
     }
 
     private Metadata movie(Path file, String format) throws IOException, InterruptedException {
-        var output = MediaProcess.run(List.of(settings.ffprobe(), "-v", "error", "-protocol_whitelist", "file",
-                "-f", "mov", "-enable_drefs", "0", "-use_absolute_path", "0",
-                "-show_entries", "stream=codec_type,codec_name,width,height,duration:stream_disposition=attached_pic:format=duration",
-                "-of", "json", "-i", file.toString()), file.getParent(), INSPECT_TIMEOUT, () -> {});
+        var args = new java.util.ArrayList<>(List.of(settings.ffprobe(), "-v", "error", "-protocol_whitelist", "file"));
+        args.addAll(containerInput(format));
+        args.addAll(List.of("-show_entries", "stream=codec_type,codec_name,width,height,duration:stream_disposition=attached_pic:format=duration",
+                "-of", "json", "-i", file.toString()));
+        var output = MediaProcess.run(args, file.getParent(), INSPECT_TIMEOUT, () -> {});
         var metadata = json.readTree(output);
         var streams = metadata.path("streams");
         if (!streams.isArray() || streams.size() > 16) throw invalidSource();
@@ -109,6 +114,12 @@ class SourceInspector {
         }
         if (videoStreams != 1 || !Double.isFinite(duration) || duration < 0.1 || duration > 1800) throw invalidSource();
         return new Metadata(format, (int) Math.floor(duration * 1000), audio);
+    }
+
+    static List<String> containerInput(String format) {
+        return format.equals("mkv") || format.equals("webm")
+                ? List.of("-f", "matroska")
+                : List.of("-f", "mov", "-enable_drefs", "0", "-use_absolute_path", "0");
     }
 
     private static String checkedImage(Path path) throws IOException {
@@ -141,6 +152,6 @@ class SourceInspector {
     }
 
     static ApiError invalidSource() {
-        return new ApiError(415, "INVALID_MEDIA", "지원되는 JPG·PNG·HEIC 사진 또는 MP4·MOV 동영상을 선택해 주세요.");
+        return new ApiError(415, "INVALID_MEDIA", "지원되는 JPG·PNG·HEIC 사진 또는 MP4·MOV·WEBM·MKV 동영상을 선택해 주세요.");
     }
 }

@@ -74,7 +74,8 @@ class EditRenderer {
             args.addAll(List.of("-f", "image2", "-pattern_type", "none", "-framerate", String.valueOf(FPS),
                     "-c:v", source.format().equals("png") ? "png" : "mjpeg"));
         } else {
-            args.addAll(List.of("-ss", seconds(scene.start()), "-f", "mov", "-enable_drefs", "0", "-use_absolute_path", "0"));
+            args.addAll(List.of("-ss", seconds(scene.start())));
+            args.addAll(SourceInspector.containerInput(source.format()));
         }
         args.addAll(List.of("-threads", "2", "-max_pixels", String.valueOf(ResourceGuard.MAX_PHOTO_PIXELS),
                 "-protocol_whitelist", "file", "-i", input.toString()));

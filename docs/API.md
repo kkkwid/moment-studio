@@ -74,3 +74,21 @@
 `POST /projects/{id}/edit-plan/validate-suggestion`은 소유자가 보낸 AI 응답 JSON을 [편집 제안 스키마](../backend/src/main/resources/ai/edit-suggestion.schema.json)에 맞는 DTO와 현재 프로젝트 정책으로 검증한다. 응답은 200과 검증된 제안이며 DB 저장, 렌더 접수, 외부 API 요청 없이 동작한다. 원본 소유권, 장면 길이의 합, 회원별 최대 길이, 선택·제외 원본 및 그룹의 순서를 확인한다. 그룹의 장면 번호는 1부터 시작한다. 스키마 오류는 400, 본문이 896 KiB를 넘으면 413, 편집 내용이 프로젝트 조건과 일치하지 않으면 422를 반환한다.
 
 제안의 `plan`은 기존 편집본과 같은 형식이다. 모든 원본을 포함하는 `INCLUDE_ALL`은 제외 배열이 비어 있어야 한다. `CURATED`에서는 사용하지 않은 원본의 ID와 각각의 이유를 포함한다. 외부 모델 호출과 편집 화면 적용은 후속 작업이다.
+
+## PHASE 5 관리자 Shorts Studio
+
+기본 경로는 `/api/v1/admin/shorts/projects`다. 로그인한 관리자 본인의 프로젝트와 클립에 접근할 수 있다.
+
+| 메서드 및 하위 경로 | 동작 |
+| --- | --- |
+| GET / POST | 프로젝트 목록 또는 생성. 생성에는 `title`, `rightsConfirmed: true`가 필요하다. |
+| GET / DELETE `/{id}` | 프로젝트·원본·클립 조회 또는 프로젝트 삭제 |
+| POST `/{id}/source?name=...` | 30초~30분 MP4·MOV·MKV·WEBM 업로드. 본문은 `application/octet-stream`, 최대 256 MiB. |
+| POST `/{id}/suggest` | `seconds` 및 선택 `count`로 30~60초 균등 구간 제안 |
+| POST `/{id}/clips` | `settings`의 `aspect`, `quality`, `fit`과 `cuts` 배열로 일괄 렌더링 요청. 각 구간의 `start`, `length`는 0.1초 단위 정수이며 빈 문자열을 포함한 `caption`이 필요하다. |
+| GET `/{id}/clips/{clip}/edit` | 해당 클립의 컷 및 설정 조회 |
+| POST `/{id}/clips/{clip}/retry` | 실패 또는 취소된 클립을 같은 설정으로 다시 요청 |
+| POST `/{id}/archive-ticket` | 완료된 클립 ID의 `clips` 목록을 확인한 뒤 ZIP 다운로드용 세션 쿠키 발급 |
+| GET `/{id}/archive/{first}?clips=...&clips=...` | 목록 첫 ID와 경로가 일치해야 한다. 티켓으로 세션과 소유권을 검사하고 ZIP 스트리밍. |
+
+개별 클립은 기존 `/api/v1/videos/{id}/ticket`, `/preview`, `/download` 경로를 사용한다.
