@@ -95,10 +95,10 @@ function AdminDashboard({ accountId }: { accountId: string }) {
   const summary = useQuery({ queryKey: ['admin-summary', accountId],
     queryFn: async () => (await api.get<Record<'total' | 'pending' | 'approved' | 'suspended', number>>('/admin/dashboard')).data })
   const counters = [
-    { key: 'total', label: '전체 회원', icon: UsersRound },
-    { key: 'pending', label: '승인 대기', icon: Clock3 },
-    { key: 'approved', label: '승인 완료', icon: CircleCheck },
-    { key: 'suspended', label: '이용 정지', icon: Aperture },
+    { key: 'total', label: '전체 회원', icon: UsersRound, status: '' },
+    { key: 'pending', label: '승인 대기', icon: Clock3, status: 'PENDING' },
+    { key: 'approved', label: '승인 완료', icon: CircleCheck, status: 'APPROVED' },
+    { key: 'suspended', label: '이용 정지', icon: Aperture, status: 'SUSPENDED' },
   ] as const
   return <main className="workspace-main">
     <div className="page-heading"><div><p className="eyebrow">MANAGEMENT</p><h1>관리자 대시보드</h1></div>
@@ -112,8 +112,10 @@ function AdminDashboard({ accountId }: { accountId: string }) {
       </div></div>
     {summary.isPending && <p role="status">회원 현황을 불러오는 중…</p>}
     {summary.error && <Notice>{errorMessage(summary.error)}</Notice>}
-    {summary.data && <div className="stats">{counters.map(({ key, label, icon: Icon }) =>
-      <article className="panel stat" key={key}><Icon size={21} /><p>{label}</p><strong>{summary.data[key].toLocaleString('ko-KR')}</strong></article>)}</div>}
+    {summary.data && <div className="stats">{counters.map(({ key, label, icon: Icon, status }) =>
+      <Link className="panel stat" key={key} to={status ? '/admin/members?status=' + status : '/admin/members'}>
+        <Icon size={21} aria-hidden="true" /><p>{label}</p><strong>{summary.data[key].toLocaleString('ko-KR')}</strong>
+      </Link>)}</div>}
     <VideoOverview accountId={accountId} />
   </main>
 }
