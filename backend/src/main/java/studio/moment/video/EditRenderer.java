@@ -33,10 +33,14 @@ class EditRenderer {
         return (plan.durationMs() + 999L) / 1000 * perSecond + 80L * 1024 * 1024;
     }
 
-    Path render(UUID job, EditPlan plan, List<EditPlan.Source> sources, IntConsumer progress)
+    Path render(UUID job, EditPlan plan, List<EditPlan.Source> sources, IntConsumer progress, Runnable checkActive)
             throws IOException, InterruptedException {
         guard.requireDisk(reserve(plan));
         plan.validateSources(sources);
+        Runnable monitor = () -> {
+            checkActive.run();
+            checkDisk();
+        };
         var directory = Files.createDirectory(storage.render(job));
         long deadline = System.nanoTime() + settings.renderTimeout().toNanos();
         if (plan.scenes().stream().anyMatch(scene -> !scene.caption().isBlank())) {
@@ -49,27 +53,28 @@ class EditRenderer {
         sources.forEach(source -> files.put(source.id(), source));
         var concat = new StringBuilder("ffconcat version 1.0\n");
         for (int i = 0; i < plan.scenes().size(); i++) {
+            checkActive.run();
             var scene = plan.scenes().get(i);
             String name = "scene-" + i;
             var sceneDir = Files.createDirectory(directory.resolve(name));
-            segment(plan, scene, files.get(scene.sourceId()), sceneDir, deadline);
+            segment(plan, scene, files.get(scene.sourceId()), sceneDir, deadline, monitor);
             progress.accept(i + 1);
             concat.append("file ").append(name).append("/clip.mkv\nduration ")
                     .append(seconds(scene.length())).append('\n');
         }
         Files.writeString(directory.resolve("clips.ffconcat"), concat);
-        assemble(plan, directory, deadline);
+        assemble(plan, directory, deadline, monitor);
         return directory.resolve("video.mp4");
     }
 
-    private void segment(EditPlan plan, EditPlan.Scene scene, EditPlan.Source source, Path dir, long deadline)
+    private void segment(EditPlan plan, EditPlan.Scene scene, EditPlan.Source source, Path dir, long deadline, Runnable monitor)
             throws IOException, InterruptedException {
         var args = ffmpeg();
         boolean photo = source.durationMs() == null;
         boolean originalAudio = !photo && source.audio() && plan.originalVolume() > 0;
         var input = storage.photo(source.id());
         boolean heif = source.format().equals("heic");
-        if (heif) input = inspector.heif(input, dir.resolve("still.jpg"), remaining(deadline), this::checkDisk);
+        if (heif) input = inspector.heif(input, dir.resolve("still.jpg"), remaining(deadline), monitor);
         if (photo) {
             args.addAll(List.of("-f", "image2", "-pattern_type", "none", "-framerate", String.valueOf(FPS),
                     "-c:v", source.format().equals("png") ? "png" : "mjpeg"));
@@ -91,11 +96,11 @@ class EditRenderer {
                 "-maxrate", plan.quality() == EditPlan.Quality.FHD ? "7000k" : "3600k",
                 "-bufsize", plan.quality() == EditPlan.Quality.FHD ? "14000k" : "7200k",
                 "-c:a", "pcm_s16le", "-ar", "48000", "-ac", "2", "clip.mkv"));
-        run(args, dir, deadline);
+        run(args, dir, deadline, monitor);
         if (heif) storage.discard(input);
     }
 
-    private void assemble(EditPlan plan, Path dir, long deadline) throws IOException, InterruptedException {
+    private void assemble(EditPlan plan, Path dir, long deadline, Runnable monitor) throws IOException, InterruptedException {
         var args = ffmpeg();
         args.addAll(List.of("-protocol_whitelist", "file", "-f", "concat", "-safe", "1", "-i", "clips.ffconcat"));
         boolean mix = plan.music() != EditPlan.Music.NONE && plan.musicVolume() > 0;
@@ -112,7 +117,7 @@ class EditRenderer {
         args.addAll(List.of("-map", "0:v:0", "-map", mix ? "[audio]" : "0:a:0", "-t", seconds(plan.durationMs() / 100),
                 "-c:v", "copy", "-c:a", "aac", "-b:a", "160k", "-ar", "48000", "-ac", "2",
                 "-movflags", "+faststart", "video.mp4"));
-        run(args, dir, deadline);
+        run(args, dir, deadline, monitor);
         if (Files.size(dir.resolve("video.mp4")) == 0) throw new IOException("Empty video");
     }
 
@@ -194,9 +199,9 @@ class EditRenderer {
                 "-filter_complex_threads", "1"));
     }
 
-    private void run(List<String> args, Path dir, long deadline) throws IOException, InterruptedException {
+    private void run(List<String> args, Path dir, long deadline, Runnable monitor) throws IOException, InterruptedException {
         try {
-            MediaProcess.run(args, dir, remaining(deadline), this::checkDisk);
+            MediaProcess.run(args, dir, remaining(deadline), monitor);
         } catch (IOException error) {
             remaining(deadline);
             throw error;

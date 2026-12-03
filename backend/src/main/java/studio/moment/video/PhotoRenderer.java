@@ -39,13 +39,14 @@ class PhotoRenderer {
 
     record Source(UUID id, String format) {}
 
-    Path render(UUID job, int seconds, VideoJobs.Aspect aspect, List<Source> photos, IntConsumer progress)
+    Path render(UUID job, int seconds, VideoJobs.Aspect aspect, List<Source> photos, IntConsumer progress, Runnable checkActive)
             throws IOException, InterruptedException {
         guard.requireDisk(reserve(seconds, photos.size()));
         Path dir = Files.createDirectory(storage.render(job));
         var deadline = System.nanoTime() + settings.renderTimeout().toNanos();
         var manifest = new StringBuilder("ffconcat version 1.0\n");
         for (int i = 0; i < photos.size(); i++) {
+            checkActive.run();
             checkDeadline(deadline);
             guard.requireDisk(4L * 1024 * 1024);
             String name = imageName(i);
@@ -55,7 +56,10 @@ class PhotoRenderer {
                 long remaining = deadline - System.nanoTime();
                 if (remaining <= 0) throw new ApiError(422, "RENDER_TIMEOUT", "영상 생성 제한 시간을 넘었습니다.");
                 source = inspector.heif(source, dir.resolve("heif-" + i + ".jpg"),
-                        Duration.ofNanos(remaining), () -> guard.requireDisk(0));
+                        Duration.ofNanos(remaining), () -> {
+                            checkActive.run();
+                            guard.requireDisk(0);
+                        });
             }
             normalize(source, dir.resolve(name), aspect);
             long end = (i + 1L) * seconds * FPS / photos.size();
@@ -76,6 +80,7 @@ class PhotoRenderer {
                 .redirectError(ProcessBuilder.Redirect.DISCARD).start();
         try {
             while (!process.waitFor(1, TimeUnit.SECONDS)) {
+                checkActive.run();
                 checkDeadline(deadline);
                 guard.requireDisk(0);
             }

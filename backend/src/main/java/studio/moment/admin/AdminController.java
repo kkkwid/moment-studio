@@ -50,12 +50,12 @@ class AdminController {
 
     @PatchMapping("/users/{id}/status")
     AccountView status(@PathVariable UUID id, @AuthenticationPrincipal Jwt token, @Valid @RequestBody StatusChange input) {
-        return admin.updateStatus(actor(token), id, input.status(), input.reason());
+        return admin.updateStatus(AdminAccess.Actor.from(token), id, input.status(), input.reason());
     }
 
     @PutMapping("/users/{id}/roles")
     AccountView roles(@PathVariable UUID id, @AuthenticationPrincipal Jwt token, @Valid @RequestBody RoleChange input) {
-        return admin.updateRoles(actor(token), id, input.roles());
+        return admin.updateRoles(AdminAccess.Actor.from(token), id, input.roles());
     }
 
     @GetMapping("/users/{id}/approval-logs")
@@ -63,7 +63,4 @@ class AdminController {
         return admin.approvalLogs(id);
     }
 
-    private AdminService.Actor actor(Jwt token) {
-        return new AdminService.Actor(UUID.fromString(token.getSubject()), UUID.fromString(token.getClaimAsString("sid")));
-    }
 }

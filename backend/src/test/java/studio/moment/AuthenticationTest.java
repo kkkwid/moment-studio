@@ -418,6 +418,111 @@ class AuthenticationTest {
     }
 
     @Test
+    void serviceSettingsControlRegistrationVideoIntakeAndNewFileRetention() throws Exception {
+        String endpoint = "/admin/service-settings";
+        String login = newLogin();
+        approved(login);
+        String member = signIn(login, USER_PASSWORD).access();
+        String base = project(member, "운영 설정");
+        storedSource(base, photo(0x112233), member);
+        expect(request("GET", endpoint, null, member, null, false), 403);
+        expect(request("GET", "/admin/audit", null, member, null, false), 403);
+        expect(request("GET", "/admin/video-overview", null, member, null, false), 403);
+        var original = body(expect(request("GET", endpoint, null, admin.access(), null, false), 200)).path("settings");
+        var replacement = new java.util.HashMap<>(Map.of("registrationOpen", false, "videoPaused", true,
+                "retentionHours", 2, "monthlyAiBudgetKrw", 15000, "notice", "점검 테스트"));
+        try {
+            expect(request("PUT", endpoint, replacement, admin.access(), null, false), 200);
+            var availability = body(expect(request("GET", "/service-status", null, null, null, false), 200));
+            assertThat(availability.path("notice").asText()).isEqualTo("점검 테스트");
+            assertThat(availability.has("monthlyAiBudgetKrw")).isFalse();
+            expect(request("POST", "/auth/signup", signup(newLogin()), null, null, true), 503);
+            expect(request("POST", base + "/render", Map.of("seconds", 2, "aspect", "PORTRAIT"), member, null, false), 503);
+            expect(http.send(upload(base + "/media", photo(0x445577), member), HttpResponse.BodyHandlers.ofString()), 503);
+
+            replacement.put("videoPaused", false);
+            expect(request("PUT", endpoint, replacement, admin.access(), null, false), 200);
+            var accepted = body(expect(http.send(upload(base + "/media", photo(0x445577), member),
+                    HttpResponse.BodyHandlers.ofString()), 201));
+            assertThat(Instant.parse(accepted.path("expiresAt").asText()))
+                    .isBetween(Instant.now().plusSeconds(7150), Instant.now().plusSeconds(7250));
+
+            var operations = body(expect(request("GET", "/admin/video-overview", null, admin.access(), null, false), 200));
+            assertThat(operations.path("storage").path("sourceBytes").asLong()).isPositive();
+            var audit = body(expect(request("GET", "/admin/audit", null, admin.access(), null, false), 200));
+            assertThat(audit.path("items").get(0).path("action").asText()).isEqualTo("SERVICE_SETTINGS_CHANGED");
+        } finally {
+            expect(request("PUT", endpoint, original, admin.access(), null, false), 200);
+        }
+    }
+
+    @Test
+    void withdrawalRevokesEverySessionAndSchedulesProjectFilesForDeletion() throws Exception {
+        String endpoint = "/users/me/withdraw";
+        expect(request("POST", endpoint, Map.of("currentPassword", ADMIN_PASSWORD), admin.access(), null, false), 409);
+        String login = newLogin();
+        UUID owner = UUID.fromString(approved(login));
+        var first = signIn(login, USER_PASSWORD);
+        var other = signIn(login, USER_PASSWORD);
+        String base = project(first.access(), "탈퇴 테스트");
+        storedSource(base, photo(0x226699), first.access());
+        expect(request("POST", endpoint, Map.of("currentPassword", "wrong-password"), first.access(), null, false), 400);
+        expect(request("GET", base, null, other.access(), null, false), 200);
+        expect(request("POST", endpoint, Map.of("currentPassword", USER_PASSWORD), first.access(), null, false), 204);
+
+        expect(request("GET", base, null, first.access(), null, false), 401);
+        expect(request("GET", "/auth/me", null, other.access(), null, false), 401);
+        expect(request("POST", "/auth/refresh", null, null, other.cookie(), true), 401);
+        expect(login(login, USER_PASSWORD), 401);
+        assertThat(jdbc.queryForObject("select user_status from tb_user where user_id = ?", String.class, owner)).isEqualTo("WITHDRAWN");
+        assertThat(jdbc.queryForObject("select login_id from tb_user where user_id = ?", String.class, owner)).isNotEqualTo(login);
+        assertThat(jdbc.queryForObject("select count(*) from tb_video_project where owner_id = ? and deleted_at is not null",
+                Long.class, owner)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("select count(*) from tb_audit_log where user_id = ? and action = 'ACCOUNT_WITHDRAWN'",
+                Long.class, owner)).isEqualTo(1);
+    }
+
+    @Test
+    void administratorsCanCancelAndRetryMemberJobsWithoutAccessToTheirVideoFiles() throws Exception {
+        String root = "/admin/video-jobs";
+        String login = newLogin();
+        String owner = approved(login);
+        String bearer = signIn(login, USER_PASSWORD).access();
+        String base = project(bearer, "작업 관리");
+        storedSource(base, photo(0x226699), bearer);
+        expect(request("GET", root, null, bearer, null, false), 403);
+
+        String retried;
+        try (var connection = java.util.Objects.requireNonNull(jdbc.getDataSource()).getConnection()) {
+            connection.setAutoCommit(false);
+            try (var statement = connection.createStatement()) {
+                statement.execute("select pg_advisory_xact_lock(73610431)");
+            }
+            var job = body(expect(request("POST", base + "/render", Map.of("seconds", 2, "aspect", "PORTRAIT"),
+                    bearer, null, false), 202));
+            String id = job.path("id").asText();
+            var listing = body(expect(request("GET", root + "?owner=" + owner + "&kind=PROJECT&status=QUEUED",
+                    null, admin.access(), null, false), 200)).path("items");
+            assertThat(listing.size()).isEqualTo(1);
+            assertThat(listing.get(0).path("loginId").asText()).isEqualTo(login);
+            assertThat(listing.get(0).path("job").path("id").asText()).isEqualTo(id);
+            expect(request("POST", root + "/" + id + "/cancel", null, bearer, null, false), 403);
+            expect(request("POST", root + "/" + id + "/cancel", null, admin.access(), null, false), 204);
+            expect(request("POST", root + "/" + id + "/cancel", null, admin.access(), null, false), 409);
+            var cancelled = body(expect(request("GET", "/jobs/" + id, null, bearer, null, false), 200));
+            assertThat(cancelled.path("status").asText()).isEqualTo("CANCELLED");
+            var retry = body(expect(request("POST", root + "/" + id + "/retry", null, admin.access(), null, false), 202));
+            retried = retry.path("id").asText();
+            assertThat(retried).isNotEqualTo(id);
+            assertThat(jdbc.queryForList("select action from tb_audit_log where user_id = ? and action like 'VIDEO_JOB_%' order by log_id",
+                    String.class, UUID.fromString(owner))).containsExactly("VIDEO_JOB_CANCELLED", "VIDEO_JOB_RETRIED");
+            connection.rollback();
+        }
+        awaitJob(retried, bearer);
+        expect(request("POST", "/videos/" + retried + "/ticket", null, admin.access(), null, false), 404);
+    }
+
+    @Test
     void rendersMultipleVerticalShortsAndDownloadsAnAuthorizedZip() throws Exception {
         String root = "/admin/shorts/projects";
         String projectId = body(expect(request("POST", root, Map.of("title", "숏폼 두 개", "rightsConfirmed", true),

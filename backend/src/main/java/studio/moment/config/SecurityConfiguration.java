@@ -102,7 +102,7 @@ class SecurityConfiguration {
                                   ? new ApiError(403, "CSRF_INVALID", "보안 확인에 실패했습니다. 다시 시도해 주세요.")
                                   : ApiError.forbidden())))
                 .authorizeHttpRequests(rules -> rules
-                        .requestMatchers(HttpMethod.GET, "/actuator/health", AUTH + "/csrf", AUTH + "/availability").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/actuator/health", "/api/v1/service-status", AUTH + "/csrf", AUTH + "/availability").permitAll()
                         .requestMatchers(HttpMethod.POST, AUTH + "/signup", AUTH + "/login", AUTH + "/refresh", AUTH + "/logout").permitAll()
                         .requestMatchers(HttpMethod.GET, AUTH + "/me").authenticated()
                         .requestMatchers(HttpMethod.PATCH, CHANGE_PASSWORD).authenticated()

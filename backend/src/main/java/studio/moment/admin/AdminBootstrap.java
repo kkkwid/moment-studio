@@ -26,7 +26,7 @@ class AdminBootstrap {
     @Transactional
     public void initialize(BootstrapSettings settings) {
         if (!settings.enabled()) return;
-        AdminService.lockAdministratorChanges(jdbc);
+        AdminAccess.lockAccountChanges(jdbc);
         if (accounts.countWithRole(Role.ROLE_ADMIN) > 0) return;
         if (!settings.loginId().matches(AccountInput.LOGIN_PATTERN)
                 || settings.email().length() > 254 || !settings.email().matches("[^\\s@]+@[^\\s@]+\\.[^\\s@]+")) {

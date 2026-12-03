@@ -18,6 +18,8 @@ public final class AuthRequests {
     public record Login(@NotBlank @Size(max = 32) String loginId,
                         @NotBlank @Size(max = 72) String password) {}
 
+    public record Withdrawal(@NotBlank @Size(max = 72) String currentPassword) {}
+
     public record PasswordChange(@NotBlank @Size(max = 72) String currentPassword,
                                  @NotBlank @Size(max = 72) String newPassword,
                                  @NotBlank @Size(max = 72) String passwordConfirmation) {}

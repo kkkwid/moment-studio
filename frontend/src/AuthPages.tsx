@@ -3,6 +3,7 @@ import { useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
 import { Link, useNavigate, useLocation } from 'react-router-dom'
 import { changePassword, checkAvailability, errorMessage, signIn, signUp } from './api'
+import { ServiceNotice } from './AdminOperations'
 import { Brand, Field, Notice, ThemeButton } from './ui'
 
 const minPasswordLength = 8
@@ -19,7 +20,7 @@ export function AuthLayout({ children }: { children: ReactNode }) {
   return <div className="auth-layout">
     <div className="auth-panel">
       <header className="auth-header"><Brand /><ThemeButton /></header>
-      <main className="auth-main">{children}</main>
+      <ServiceNotice /><main className="auth-main">{children}</main>
       <footer className="auth-footer"><span>© Moment Studio</span><div><Link to="/terms">이용약관</Link><Link to="/privacy">개인정보 처리방침</Link></div></footer>
     </div>
     <aside className="auth-visual">
@@ -192,7 +193,7 @@ export function LegalPage({ privacy }: { privacy: boolean }) {
     <p className="intro">2026년 12월 3일 버전</p>
     {privacy ? <>
       <h2>수집 항목과 목적</h2><p>아이디, 이름, 이메일, 비밀번호 해시와 동의 이력을 수집하여 가입 신청, 승인, 로그인 및 계정 보호에 사용합니다.</p>
-      <h2>보관과 접근</h2><p>계정 정보는 회원 관리 및 보안 기록에 사용하며 관리 권한이 있는 사람만 접근합니다. 삭제 요청은 이 환경의 관리자에게 문의해 주세요.</p>
+      <h2>보관과 접근</h2><p>계정 정보는 회원 관리 및 보안 기록에 사용하며 관리 권한이 있는 사람만 접근합니다. 내 계정에서 탈퇴하면 아이디·이름·이메일이 제거되고 영상 파일은 정리됩니다. 서비스 운영에 필요한 탈퇴 처리 기록과 동의 이력은 보관합니다.</p>
     </> : <>
       <h2>서비스 이용</h2><p>가입은 관리자 승인을 거쳐야 합니다. 계정의 인증 정보는 본인이 관리해야 하며 관리자 승인이나 다른 회원의 접근 권한을 침해할 수 없습니다.</p>
       <h2>콘텐츠 이용</h2><p>향후 편집 기능을 사용할 때에는 게시와 편집 권한을 보유한 자료만 등록할 수 있습니다.</p>

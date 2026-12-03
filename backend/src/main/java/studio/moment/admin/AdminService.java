@@ -25,7 +25,6 @@ import studio.moment.user.*;
 class AdminService {
     private static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
 
-    record Actor(UUID id, UUID session) {}
     record Members(List<AccountView> items, long total, int page, int totalPages) {}
     record Approval(long id, UUID adminId, AccountStatus previousStatus, AccountStatus newStatus,
                     String reason, Instant createdAt) {}
@@ -33,11 +32,13 @@ class AdminService {
     private final AccountRepository accounts;
     private final SessionStore sessions;
     private final JdbcTemplate jdbc;
+    private final AdminAccess access;
 
-    AdminService(AccountRepository accounts, SessionStore sessions, JdbcTemplate jdbc) {
+    AdminService(AccountRepository accounts, SessionStore sessions, JdbcTemplate jdbc, AdminAccess access) {
         this.accounts = accounts;
         this.sessions = sessions;
         this.jdbc = jdbc;
+        this.access = access;
     }
 
     @Transactional(readOnly = true)
@@ -82,7 +83,7 @@ class AdminService {
     }
 
     @Transactional
-    public AccountView updateStatus(Actor actor, UUID id, AccountStatus next, String reason) {
+    public AccountView updateStatus(AdminAccess.Actor actor, UUID id, AccountStatus next, String reason) {
         var now = Instant.now();
         var target = lockTarget(actor, id);
         var previous = target.status();
@@ -109,7 +110,7 @@ class AdminService {
     }
 
     @Transactional
-    public AccountView updateRoles(Actor actor, UUID id, Set<Role> roles) {
+    public AccountView updateRoles(AdminAccess.Actor actor, UUID id, Set<Role> roles) {
         if (!roles.contains(ROLE_USER)) throw ApiError.invalid("기본 회원 권한을 포함해 주세요.");
         var now = Instant.now();
         var target = lockTarget(actor, id);
@@ -126,17 +127,8 @@ class AdminService {
         return target.view();
     }
 
-    static void lockAdministratorChanges(JdbcTemplate jdbc) {
-        jdbc.execute("select pg_advisory_xact_lock(73610429)");
-    }
-
-    private Account lockTarget(Actor actor, UUID id) {
-        lockAdministratorChanges(jdbc);
-        var administrator = accounts.lockById(actor.id()).orElseThrow(ApiError::forbidden);
-        if (!administrator.roles().contains(ROLE_ADMIN) || administrator.status() != APPROVED
-                || administrator.passwordChangeRequired() || !sessions.isActive(actor.id(), actor.session(), Instant.now())) {
-            throw ApiError.forbidden();
-        }
+    private Account lockTarget(AdminAccess.Actor actor, UUID id) {
+        var administrator = access.lock(actor);
         return actor.id().equals(id) ? administrator : accounts.lockById(id).orElseThrow(AdminService::missing);
     }
 

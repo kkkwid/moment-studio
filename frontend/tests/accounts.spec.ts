@@ -252,3 +252,33 @@ test('Shorts Studio에서 두 세로 클립을 만들고 ZIP으로 다운로드'
   await expect(page.getByLabel('자막 (선택)')).toHaveValue('숏폼 테스트 자막')
   await expect(page.getByLabel('시작 (초)', { exact: true })).toHaveValue('0.5')
 })
+
+test('관리자가 영상 작업을 조회하고 서비스 공지와 감사 기록을 확인', async ({ page }) => {
+  await loginAdministrator(page)
+  const admin = page.getByRole('navigation', { name: '스튜디오' }).getByRole('link', { name: '관리자', exact: true })
+  await admin.click()
+  await expect(page.getByRole('heading', { name: '영상 저장 공간' })).toBeVisible()
+  await page.getByRole('link', { name: '영상 작업 관리', exact: true }).click()
+  await page.getByLabel('작업 종류').selectOption('SHORTS')
+  const filtered = page.waitForResponse((response) => {
+    const url = new URL(response.url())
+    return url.pathname.endsWith('/admin/video-jobs') && url.searchParams.get('kind') === 'SHORTS'
+  })
+  await page.getByRole('button', { name: '조회', exact: true }).click()
+  expect((await filtered).ok()).toBe(true)
+
+  await admin.click()
+  await page.getByRole('link', { name: '서비스 설정', exact: true }).click()
+  const notice = page.getByRole('textbox', { name: '서비스 공지', exact: true })
+  await notice.fill('브라우저 운영 설정 테스트')
+  await page.getByRole('button', { name: '서비스 설정 저장' }).click()
+  await expect(page.getByRole('complementary', { name: '서비스 공지' })).toContainText('브라우저 운영 설정 테스트')
+  await admin.click()
+  await page.getByRole('link', { name: '감사 기록', exact: true }).click()
+  await expect(page.getByRole('cell', { name: '서비스 설정 변경', exact: true }).first()).toBeVisible()
+  await admin.click()
+  await page.getByRole('link', { name: '서비스 설정', exact: true }).click()
+  await page.getByRole('textbox', { name: '서비스 공지', exact: true }).fill('')
+  await page.getByRole('button', { name: '서비스 설정 저장' }).click()
+  await expect(page.getByText('서비스 설정을 저장했습니다.')).toBeVisible()
+})

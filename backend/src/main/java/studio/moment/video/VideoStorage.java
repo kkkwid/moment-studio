@@ -13,19 +13,20 @@ import java.util.UUID;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 import studio.moment.common.ApiError;
+import studio.moment.admin.ServiceSettings;
 
 @Component
 class VideoStorage {
     record Staged(Path path, long bytes, String digest, SourceInspector.Metadata media) {}
 
     private final Path root;
-    private final ResourceGuard.Settings settings;
+    private final ServiceSettings service;
 
     private final SourceInspector inspector;
 
-    VideoStorage(ResourceGuard.Settings settings, SourceInspector inspector) throws IOException {
+    VideoStorage(ResourceGuard.Settings settings, SourceInspector inspector, ServiceSettings service) throws IOException {
         this.inspector = inspector;
-        this.settings = settings;
+        this.service = service;
         root = settings.storage().toAbsolutePath().normalize();
         Files.createDirectories(root.resolve("photos"));
         Files.createDirectories(root.resolve("staging"));
@@ -36,7 +37,7 @@ class VideoStorage {
     Path photo(UUID id) { return root.resolve("photos").resolve(id.toString()); }
     Path output(UUID id) { return root.resolve("outputs").resolve(id + ".mp4"); }
     Path render(UUID id) { return root.resolve("renders").resolve(id.toString()); }
-    Instant expiry() { return Instant.now().plus(settings.retentionHours(), ChronoUnit.HOURS); }
+    Instant expiry() { return Instant.now().plus(service.retentionHours(), ChronoUnit.HOURS); }
 
     Staged stage(InputStream input, long maxBytes) {
         Path path;
