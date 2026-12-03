@@ -62,6 +62,10 @@ class ProjectService {
                 """, PROJECT, title.strip(), id);
     }
 
+    void touch(UUID id) {
+        jdbc.update("update tb_video_project set updated_at = now() where id = ?", id);
+    }
+
     @Transactional
     public void delete(UUID owner, UUID id) {
         quota.lockPolicy(owner);

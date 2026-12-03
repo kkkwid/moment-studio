@@ -40,6 +40,7 @@ class AuthenticationTest {
     private static final String ADMIN_PASSWORD = UUID.randomUUID().toString();
     private static final String USER_PASSWORD = UUID.randomUUID().toString();
     private static final String LOGIN = "/auth/login";
+    @org.junit.jupiter.api.io.TempDir static java.nio.file.Path TEST_STORAGE;
 
     @DynamicPropertySource
     static void properties(DynamicPropertyRegistry registry) {
@@ -48,6 +49,7 @@ class AuthenticationTest {
         registry.add("spring.datasource.url", database::getJdbcUrl);
         registry.add("spring.datasource.username", database::getUsername);
         registry.add("spring.datasource.password", database::getPassword);
+        registry.add("moment.video.storage", () -> TEST_STORAGE);
         registry.add("moment.security.jwt-secret", () -> Base64.getEncoder().encodeToString(UUID.randomUUID().toString().getBytes()));
         registry.add("moment.security.login-rate-limit", () -> "200");
         registry.add("moment.security.signup-rate-limit", () -> "100");
@@ -283,6 +285,41 @@ class AuthenticationTest {
         assertThat(list.path("items").get(0).path("title").asText()).isEqualTo("변경");
         expect(request("DELETE", path, null, bearer, null, false), 204);
         expect(request("GET", path, null, bearer, null, false), 404);
+    }
+
+    @Test
+    void validatesPhotosAndAppliesQuotaToConcurrentUploads() throws Exception {
+        String login = newLogin();
+        String member = approved(login);
+        String token = signIn(login, USER_PASSWORD).access();
+        expect(request("PUT", "/admin/users/" + member + "/quota", Map.of("maxFiles", 1), admin.access(), null, false), 200);
+        String project = body(expect(request("POST", "/projects", Map.of("title", "사진 테스트"), token, null, false), 201))
+                .path("id").asText();
+        String path = "/projects/" + project + "/media";
+        expect(http.send(upload(path, new byte[]{0, 0, 0}, token), HttpResponse.BodyHandlers.ofString()), 415);
+        var first = http.sendAsync(upload(path, photo(1), token), HttpResponse.BodyHandlers.ofString());
+        var second = http.sendAsync(upload(path, photo(2), token), HttpResponse.BodyHandlers.ofString());
+        CompletableFuture.allOf(first, second).join();
+        assertThat(List.of(first.join().statusCode(), second.join().statusCode())).containsExactlyInAnyOrder(201, 422);
+        var stored = body(expect(request("GET", path, null, token, null, false), 200));
+        assertThat(stored.path("usage").path("count").asInt()).isEqualTo(1);
+        expect(request("GET", path, null, admin.access(), null, false), 404);
+        String id = stored.path("items").get(0).path("id").asText();
+        expect(request("DELETE", path + "/" + id, null, token, null, false), 204);
+        expect(http.send(upload(path, photo(3), token), HttpResponse.BodyHandlers.ofString()), 201);
+    }
+
+    private static byte[] photo(int color) throws IOException {
+        var image = new java.awt.image.BufferedImage(128, 96, java.awt.image.BufferedImage.TYPE_INT_RGB);
+        image.setRGB(0, 0, color);
+        var bytes = new java.io.ByteArrayOutputStream();
+        javax.imageio.ImageIO.write(image, "png", bytes);
+        return bytes.toByteArray();
+    }
+
+    private HttpRequest upload(String path, byte[] bytes, String bearer) {
+        return HttpRequest.newBuilder(uri(path + "?name=upload.png")).header("Authorization", "Bearer " + bearer)
+                .header("Content-Type", "application/octet-stream").POST(HttpRequest.BodyPublishers.ofByteArray(bytes)).build();
     }
 
     private String approved(String login) throws Exception {
