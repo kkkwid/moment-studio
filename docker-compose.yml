@@ -23,6 +23,10 @@ services:
     environment:
       SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-local}
       FORWARD_HEADERS_STRATEGY: framework
+      STORAGE_PATH: /var/lib/moment
+      MIN_FREE_DISK_SPACE_MB: ${MIN_FREE_DISK_SPACE_MB:-512}
+      STORAGE_RETENTION_HOURS: ${STORAGE_RETENTION_HOURS:-24}
+      RENDER_TIMEOUT: ${RENDER_TIMEOUT:-15m}
       DB_URL: jdbc:postgresql://postgres:5432/${DB_NAME:-moment}
       DB_USERNAME: ${DB_USERNAME:-moment}
       DB_PASSWORD: ${DB_PASSWORD:?Run scripts/init-local.sh first}

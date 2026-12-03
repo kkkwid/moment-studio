@@ -1,0 +1,92 @@
+package studio.moment.video;
+
+import jakarta.validation.Valid;
+import java.time.Duration;
+import java.util.List;
+import java.util.UUID;
+import org.springframework.core.io.FileSystemResource;
+import org.springframework.core.io.Resource;
+import org.springframework.http.*;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.web.bind.annotation.*;
+import studio.moment.config.SecuritySettings;
+
+@RestController
+@RequestMapping("/api/v1")
+class VideoController {
+    private static final String TICKET = "moment_video";
+    private final VideoJobs jobs;
+    private final VideoFiles videos;
+    private final SecuritySettings settings;
+
+    VideoController(VideoJobs jobs, VideoFiles videos, SecuritySettings settings) {
+        this.jobs = jobs;
+        this.videos = videos;
+        this.settings = settings;
+    }
+
+    @GetMapping("/projects/{id}/jobs")
+    List<VideoJobs.Job> list(@AuthenticationPrincipal Jwt token, @PathVariable UUID id) {
+        return jobs.list(ProjectController.owner(token), id);
+    }
+
+    @PostMapping("/projects/{id}/render")
+    @ResponseStatus(HttpStatus.ACCEPTED)
+    VideoJobs.Job render(@AuthenticationPrincipal Jwt token, @PathVariable UUID id, @Valid @RequestBody VideoJobs.Request input) {
+        return jobs.enqueue(ProjectController.owner(token), id, input);
+    }
+
+    @GetMapping("/jobs/{id}")
+    VideoJobs.Job job(@AuthenticationPrincipal Jwt token, @PathVariable UUID id) {
+        return jobs.get(ProjectController.owner(token), id);
+    }
+
+    @PostMapping("/jobs/{id}/cancel")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void cancel(@AuthenticationPrincipal Jwt token, @PathVariable UUID id) {
+        jobs.cancel(ProjectController.owner(token), id);
+    }
+
+    @PostMapping("/jobs/{id}/retry")
+    @ResponseStatus(HttpStatus.ACCEPTED)
+    VideoJobs.Job retry(@AuthenticationPrincipal Jwt token, @PathVariable UUID id) {
+        var owner = ProjectController.owner(token);
+        var previous = jobs.get(owner, id);
+        if (!previous.status().equals("FAILED") && !previous.status().equals("CANCELLED")) {
+            throw new studio.moment.common.ApiError(409, "JOB_NOT_RETRYABLE", "실패하거나 취소된 작업만 다시 시작할 수 있습니다.");
+        }
+        return jobs.enqueue(owner, previous.projectId(), new VideoJobs.Request(previous.seconds(), previous.aspect()));
+    }
+
+    @GetMapping("/users/me/usage")
+    VideoJobs.Usage usage(@AuthenticationPrincipal Jwt token) {
+        return jobs.usage(ProjectController.owner(token));
+    }
+
+    @PostMapping("/videos/{id}/ticket")
+    ResponseEntity<Void> ticket(@AuthenticationPrincipal Jwt token, @PathVariable UUID id) {
+        var renewable = videos.issue(ProjectController.owner(token), UUID.fromString(token.getClaimAsString("sid")), id);
+        var cookie = ResponseCookie.from(TICKET, renewable).path("/api/v1/videos/" + id).httpOnly(true)
+                .secure(settings.cookieSecure()).sameSite(settings.cookieSameSite())
+                .maxAge(Duration.ofMinutes(VideoFiles.TICKET_MINUTES)).build();
+        return ResponseEntity.noContent().header(HttpHeaders.SET_COOKIE, cookie.toString()).build();
+    }
+
+    @GetMapping({"/videos/{id}/preview", "/videos/{id}/download"})
+    ResponseEntity<Resource> file(@AuthenticationPrincipal Jwt token,
+                                  @CookieValue(name = TICKET, required = false) String access,
+                                  @PathVariable UUID id, jakarta.servlet.http.HttpServletRequest request) {
+        var file = token == null ? videos.forTicket(access, id) : videos.ownedFile(ProjectController.owner(token), id);
+        var disposition = request.getRequestURI().endsWith("/download") ? ContentDisposition.attachment() : ContentDisposition.inline();
+        return ResponseEntity.ok().contentType(MediaType.valueOf("video/mp4"))
+                .header(HttpHeaders.CONTENT_DISPOSITION, disposition.filename("moment-" + id + ".mp4").build().toString())
+                .cacheControl(CacheControl.noStore()).body(new FileSystemResource(file));
+    }
+
+    @DeleteMapping("/videos/{id}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void delete(@AuthenticationPrincipal Jwt token, @PathVariable UUID id) {
+        videos.remove(ProjectController.owner(token), id);
+    }
+}

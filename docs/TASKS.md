@@ -10,11 +10,19 @@
 - [x] PostgreSQL 통합 테스트와 Chromium 브라우저 테스트로 승인 및 세션 흐름을 확인했다.
 - [x] Gitleaks와 CI 정의, 로컬 실행·중지·테스트 스크립트를 추가했다.
 
-실행 및 확인은 [README](../README.md), 테스트 범위는 [테스트 문서](TEST.md)를 참조한다. 백엔드 및 프런트엔드 빌드, Docker 이미지 및 Compose, 인증과 승인을 클라우드 개발 인스턴스에서 검증했다. GitHub Actions 호스팅 실행과 실제 iPhone Safari 확인은 대기 중이다.
+실행 및 확인은 [README](../README.md), 테스트 범위는 [테스트 문서](TEST.md)를 참조한다. 백엔드 및 프런트엔드 빌드, Docker 이미지 및 Compose, 인증과 승인을 클라우드 개발 인스턴스에서 검증했다. GitHub Actions에서 빌드와 브라우저 테스트까지 통과했다. 실제 iPhone Safari 확인은 대기 중이다.
+
+## PHASE 2 — 이용 정책 및 기본 영상 생성
+
+- [x] 프로젝트 소유권과 회원별·기본 이용 정책
+- [x] 사진 업로드와 보관, 디스크 및 동시 요청 한도
+- [x] 비동기 MP4 생성과 소유자 미리보기·다운로드
+- [x] React 작업 흐름과 Compose 검증
+
+사진 두 장으로 세로 H.264 MP4를 생성하고 FFprobe로 4초·100프레임을 확인했다. Chromium에서 업로드·미리보기·다운로드를 검증했다. HEIC와 동영상 원본, 여러 클립 편집, AI는 후속 단계다.
 
 ## 후속 단계
 
-- [ ] PHASE 2 — 프로젝트 소유권, 일반 회원·관리자 이용 정책, 파일 업로드와 MP4 생성
 - [ ] PHASE 3 — 상세 편집과 재생성
 - [ ] PHASE 4 — 일반 영상 AI 편집
 - [ ] PHASE 5 — 관리자 AI Shorts Studio

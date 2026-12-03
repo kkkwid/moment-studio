@@ -40,3 +40,9 @@ moment:
     login-id: ${ADMIN_LOGIN_ID:}
     password: ${ADMIN_PASSWORD:}
     email: ${ADMIN_EMAIL:}
+  video:
+    storage: ${STORAGE_PATH:storage}
+    min-free-disk-mb: ${MIN_FREE_DISK_SPACE_MB:512}
+    retention-hours: ${STORAGE_RETENTION_HOURS:24}
+    ffmpeg: ${FFMPEG_PATH:ffmpeg}
+    render-timeout: ${RENDER_TIMEOUT:15m}

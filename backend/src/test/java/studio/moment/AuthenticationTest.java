@@ -40,6 +40,7 @@ class AuthenticationTest {
     private static final String ADMIN_PASSWORD = UUID.randomUUID().toString();
     private static final String USER_PASSWORD = UUID.randomUUID().toString();
     private static final String LOGIN = "/auth/login";
+    @org.junit.jupiter.api.io.TempDir static java.nio.file.Path TEST_STORAGE;
 
     @DynamicPropertySource
     static void properties(DynamicPropertyRegistry registry) {
@@ -48,6 +49,7 @@ class AuthenticationTest {
         registry.add("spring.datasource.url", database::getJdbcUrl);
         registry.add("spring.datasource.username", database::getUsername);
         registry.add("spring.datasource.password", database::getPassword);
+        registry.add("moment.video.storage", () -> TEST_STORAGE);
         registry.add("moment.security.jwt-secret", () -> Base64.getEncoder().encodeToString(UUID.randomUUID().toString().getBytes()));
         registry.add("moment.security.login-rate-limit", () -> "200");
         registry.add("moment.security.signup-rate-limit", () -> "100");
@@ -255,6 +257,160 @@ class AuthenticationTest {
                 .method("OPTIONS", HttpRequest.BodyPublishers.noBody()).build();
         var denied = expect(http.send(preflight, HttpResponse.BodyHandlers.ofString()), 403);
         assertThat(denied.headers().firstValue("Access-Control-Allow-Origin")).isEmpty();
+    }
+
+    @Test
+    void isolatesProjectsAndResolvesMemberPolicyBeforeDefaults() throws Exception {
+        String login = newLogin();
+        String memberId = approved(login);
+        String bearer = signIn(login, USER_PASSWORD).access();
+        var initial = body(expect(request("GET", "/users/me/policy", null, bearer, null, false), 200));
+        assertThat(initial.path("limits").path("maxFiles").asInt()).isEqualTo(50);
+        expect(request("PUT", "/admin/users/" + memberId + "/quota", Map.of("maxFiles", 3), bearer, null, false), 403);
+        expect(request("PUT", "/admin/users/" + memberId + "/quota", Map.of("maxFiles", 3), admin.access(), null, false), 200);
+        var policy = body(expect(request("GET", "/users/me/policy", null, bearer, null, false), 200));
+        assertThat(policy.path("limits").path("maxFiles").asInt()).isEqualTo(3);
+        assertThat(policy.path("limits").path("maxDurationSeconds").asInt()).isEqualTo(60);
+        var administratorPolicy = body(expect(request("GET", "/users/me/policy", null, admin.access(), null, false), 200));
+        assertThat(administratorPolicy.path("administratorExemption").asBoolean()).isTrue();
+        assertThat(administratorPolicy.path("limits").isNull()).isTrue();
+
+        var project = body(expect(request("POST", "/projects", Map.of("title", " 첫 프로젝트 "), bearer, null, false), 201));
+        assertThat(project.path("title").asText()).isEqualTo("첫 프로젝트");
+        String path = "/projects/" + project.path("id").asText();
+        expect(request("GET", path, null, admin.access(), null, false), 404);
+        expect(request("DELETE", path, null, admin.access(), null, false), 404);
+        expect(request("PATCH", path, Map.of("title", "변경"), bearer, null, false), 200);
+        var list = body(expect(request("GET", "/projects", null, bearer, null, false), 200));
+        assertThat(list.path("items").get(0).path("title").asText()).isEqualTo("변경");
+        expect(request("DELETE", path, null, bearer, null, false), 204);
+        expect(request("GET", path, null, bearer, null, false), 404);
+    }
+
+    @Test
+    void validatesPhotosAndAppliesQuotaToConcurrentUploads() throws Exception {
+        String login = newLogin();
+        String member = approved(login);
+        String token = signIn(login, USER_PASSWORD).access();
+        expect(request("PUT", "/admin/users/" + member + "/quota", Map.of("maxFiles", 1), admin.access(), null, false), 200);
+        String project = body(expect(request("POST", "/projects", Map.of("title", "사진 테스트"), token, null, false), 201))
+                .path("id").asText();
+        String path = "/projects/" + project + "/media";
+        expect(http.send(upload(path, new byte[]{0, 0, 0}, token), HttpResponse.BodyHandlers.ofString()), 415);
+        var first = http.sendAsync(upload(path, photo(1), token), HttpResponse.BodyHandlers.ofString());
+        var second = http.sendAsync(upload(path, photo(2), token), HttpResponse.BodyHandlers.ofString());
+        CompletableFuture.allOf(first, second).join();
+        assertThat(List.of(first.join().statusCode(), second.join().statusCode())).containsExactlyInAnyOrder(201, 422);
+        var stored = body(expect(request("GET", path, null, token, null, false), 200));
+        assertThat(stored.path("usage").path("count").asInt()).isEqualTo(1);
+        expect(request("GET", path, null, admin.access(), null, false), 404);
+        String id = stored.path("items").get(0).path("id").asText();
+        expect(request("DELETE", path + "/" + id, null, token, null, false), 204);
+        expect(http.send(upload(path, photo(3), token), HttpResponse.BodyHandlers.ofString()), 201);
+    }
+
+    @Test
+    void enforcesFiftyPhotosForMembersAndExemptsAdministrators() throws Exception {
+        String login = newLogin();
+        approved(login);
+        String member = signIn(login, USER_PASSWORD).access();
+        String memberProject = body(expect(request("POST", "/projects", Map.of("title", "일반 한도"), member, null, false), 201))
+                .path("id").asText();
+        String adminProject = body(expect(request("POST", "/projects", Map.of("title", "관리자 대량"), admin.access(), null, false), 201))
+                .path("id").asText();
+        String memberPath = "/projects/" + memberProject + "/media";
+        String adminPath = "/projects/" + adminProject + "/media";
+        for (int i = 1; i <= 51; i++) {
+            byte[] image = photo(i * 100003);
+            expect(http.send(upload(memberPath, image, member), HttpResponse.BodyHandlers.ofString()), i == 51 ? 422 : 201);
+            expect(http.send(upload(adminPath, image, admin.access()), HttpResponse.BodyHandlers.ofString()), 201);
+        }
+        var page = body(expect(request("GET", adminPath, null, admin.access(), null, false), 200));
+        assertThat(page.path("usage").path("count").asInt()).isEqualTo(51);
+        assertThat(page.path("hasMore").asBoolean()).isTrue();
+        assertThat(body(expect(request("GET", adminPath + "?page=1", null, admin.access(), null, false), 200))
+                .path("items").size()).isEqualTo(1);
+    }
+
+    @Test
+    void rendersTwoPhotosToAnOwnedStreamableMp4() throws Exception {
+        String login = newLogin();
+        String member = approved(login);
+        String token = signIn(login, USER_PASSWORD).access();
+        String project = body(expect(request("POST", "/projects", Map.of("title", "렌더 테스트"), token, null, false), 201))
+                .path("id").asText();
+        String base = "/projects/" + project;
+        var settings = Map.of("seconds", 4, "aspect", "PORTRAIT");
+        expect(request("POST", base + "/render", settings, token, null, false), 400);
+        for (int color : List.of(0xffdd6600, 0xff0066dd)) {
+            expect(http.send(upload(base + "/media", photo(color), token), HttpResponse.BodyHandlers.ofString()), 201);
+        }
+        expect(request("PUT", "/admin/users/" + member + "/quota", Map.of("maxDurationSeconds", 3, "dailyRenders", 1),
+                admin.access(), null, false), 200);
+        var constrained = body(expect(request("POST", base + "/render", settings, token, null, false), 422));
+        assertThat(constrained.path("code").asText()).isEqualTo("VIDEO_DURATION_LIMIT");
+        expect(request("PUT", "/admin/users/" + member + "/quota", Map.of("maxDurationSeconds", 4, "dailyRenders", 1),
+                admin.access(), null, false), 200);
+        var job = body(expect(request("POST", base + "/render", settings, token, null, false), 202));
+        String id = job.path("id").asText();
+        expect(request("GET", "/jobs/" + id, null, admin.access(), null, false), 404);
+        for (int attempts = 0; attempts < 80; attempts++) {
+            job = body(expect(request("GET", "/jobs/" + id, null, token, null, false), 200));
+            if (List.of("COMPLETED", "FAILED", "CANCELLED").contains(job.path("status").asText())) break;
+            Thread.sleep(250);
+        }
+        assertThat(job.path("status").asText()).as("job error: %s", job.path("errorCode").asText()).isEqualTo("COMPLETED");
+        assertThat(job.path("processedPhotos").asInt()).isEqualTo(2);
+        var over = body(expect(request("POST", base + "/render", settings, token, null, false), 422));
+        assertThat(over.path("code").asText()).isEqualTo("VIDEO_RENDER_LIMIT");
+        String video = "/videos/" + id;
+        expect(request("GET", video + "/preview", null, null, null, false), 401);
+        expect(request("POST", video + "/ticket", null, admin.access(), null, false), 404);
+        var ticket = expect(request("POST", video + "/ticket", null, token, null, false), 204);
+        var ticketValue = cookie(ticket, "moment_video");
+        var ranged = http.send(HttpRequest.newBuilder(uri(video + "/preview")).header("Cookie", ticketValue)
+                .header("Range", "bytes=0-63").GET().build(), HttpResponse.BodyHandlers.ofByteArray());
+        assertThat(ranged.statusCode()).isEqualTo(206);
+        assertThat(ranged.body()).hasSize(64);
+        var download = http.send(HttpRequest.newBuilder(uri(video + "/download")).header("Cookie", ticketValue)
+                .GET().build(), HttpResponse.BodyHandlers.ofByteArray());
+        assertThat(download.statusCode()).isEqualTo(200);
+        assertThat(download.headers().firstValue("Content-Disposition").orElseThrow()).startsWith("attachment");
+        var file = java.nio.file.Files.createTempFile(TEST_STORAGE, "download-", ".mp4");
+        java.nio.file.Files.write(file, download.body());
+        var ffprobe = new ProcessBuilder("ffprobe", "-v", "error", "-show_entries",
+                "stream=codec_name,width,height,nb_frames:format=duration", "-of", "json", file.toString())
+                .redirectErrorStream(true).start();
+        assertThat(ffprobe.waitFor(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+        assertThat(ffprobe.exitValue()).isZero();
+        var metadata = json.readTree(ffprobe.getInputStream().readAllBytes());
+        var stream = metadata.path("streams").get(0);
+        assertThat(stream.path("codec_name").asText()).isEqualTo("h264");
+        assertThat(stream.path("width").asInt()).isEqualTo(720);
+        assertThat(stream.path("height").asInt()).isEqualTo(1280);
+        assertThat(stream.path("nb_frames").asInt()).isEqualTo(100);
+        assertThat(metadata.path("format").path("duration").asDouble()).isEqualTo(4.0);
+        status(member, "SUSPENDED", "영상 세션 검증", 200);
+        expect(request("GET", video + "/preview", null, null, ticketValue, false), 401);
+    }
+
+    private static byte[] photo(int color) throws IOException {
+        var image = new java.awt.image.BufferedImage(128, 96, java.awt.image.BufferedImage.TYPE_INT_RGB);
+        var draw = image.createGraphics();
+        try {
+            draw.setColor(new java.awt.Color(color));
+            draw.fillRect(0, 0, 128, 96);
+        } finally {
+            draw.dispose();
+        }
+        var bytes = new java.io.ByteArrayOutputStream();
+        javax.imageio.ImageIO.write(image, "png", bytes);
+        return bytes.toByteArray();
+    }
+
+    private HttpRequest upload(String path, byte[] bytes, String bearer) {
+        return HttpRequest.newBuilder(uri(path + "?name=upload.png")).header("Authorization", "Bearer " + bearer)
+                .header("Content-Type", "application/octet-stream").POST(HttpRequest.BodyPublishers.ofByteArray(bytes)).build();
     }
 
     private String approved(String login) throws Exception {
