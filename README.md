@@ -73,7 +73,7 @@ bash ./scripts/start.sh
 
 ### React 변경을 저장할 때마다 확인
 
-Node.js 24 LTS를 설치하고 위 방법으로 Docker 앱을 켭니다. `.env.local`의 기존 `CORS_ALLOWED_ORIGINS`에 `http://127.0.0.1:5173`을 한 줄로 등록하고, 값을 바꿨다면 Docker 앱을 다시 실행합니다. 새 **Git Bash** 탭에서 다음을 실행하세요.
+Node.js 24 LTS를 설치하고 위 방법으로 Docker 앱을 켭니다. `.env.local`에서 `CORS_ALLOWED_ORIGINS`에 `http://127.0.0.1:5173`을 등록하고 Docker 앱을 다시 실행합니다. 항목이 없으면 한 줄을 추가하고, 기존 값이 있으면 쉼표로 이어 붙입니다. 새 **Git Bash** 탭에서 다음을 실행하세요.
 
 ```bash
 cd frontend
@@ -106,7 +106,7 @@ Cloudflare Quick Tunnel은 내 PC의 개발 화면에 무료 임시 HTTPS 주소
 
 ### CORS와 쿠키 설정
 
-터널 주소에서 로그인, 새로고침 후 로그인 유지, 업로드까지 확인하세요. 모두 동작하면 현재 CORS 값으로 사용할 수 있습니다. 브라우저에서 CORS 오류가 표시되면 **기존 `CORS_ALLOWED_ORIGINS` 줄에** 실제 HTTPS 주소를 쉼표로 이어 붙입니다. 값에는 프로토콜·호스트·필요한 포트만 넣고 `/login` 같은 경로나 마지막 슬래시는 빼세요.
+터널 주소에서 로그인, 새로고침 후 로그인 유지, 업로드까지 확인하세요. 모두 동작하면 현재 CORS 값으로 사용할 수 있습니다. 브라우저에서 CORS 오류가 표시되면 `CORS_ALLOWED_ORIGINS`에 실제 HTTPS 주소를 넣습니다. 항목이 없으면 한 줄을 추가하고, 기존 값이 있으면 **같은 줄에서 쉼표로** 이어 붙입니다. 값에는 프로토콜·호스트·필요한 포트만 넣고 `/login` 같은 경로나 마지막 슬래시는 빼세요.
 
 ```dotenv
 CORS_ALLOWED_ORIGINS=http://127.0.0.1:5173,https://your-tunnel.trycloudflare.com
