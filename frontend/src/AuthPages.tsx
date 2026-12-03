@@ -5,6 +5,16 @@ import { Link, useNavigate, useLocation } from 'react-router-dom'
 import { changePassword, checkAvailability, errorMessage, signIn, signUp } from './api'
 import { Brand, Field, Notice, ThemeButton } from './ui'
 
+const minPasswordLength = 8
+const passwordHint = `${minPasswordLength}자 이상`
+
+function passwordError(password: string, confirmation: string) {
+  if ([...password].length < minPasswordLength) return `비밀번호는 ${minPasswordLength}자 이상이어야 합니다.`
+  if (new TextEncoder().encode(password).length > 72) return '비밀번호는 UTF-8 기준 72바이트 이하여야 합니다.'
+  if (password !== confirmation) return '비밀번호 확인이 일치하지 않습니다.'
+  return ''
+}
+
 export function AuthLayout({ children }: { children: ReactNode }) {
   return <div className="auth-layout">
     <div className="auth-panel">
@@ -86,15 +96,9 @@ export function SignupPage() {
     const form = new FormData(event.currentTarget)
     const password = String(form.get('password'))
     const passwordConfirmation = String(form.get('passwordConfirmation'))
-    setError('')
-    if (new TextEncoder().encode(password).length > 72) {
-      setError('비밀번호는 UTF-8 기준 72바이트 이하여야 합니다.')
-      return
-    }
-    if (password !== passwordConfirmation) {
-      setError('비밀번호 확인이 일치하지 않습니다.')
-      return
-    }
+    const validation = passwordError(password, passwordConfirmation)
+    setError(validation)
+    if (validation) return
     setBusy(true)
     try {
       const result = await signUp({ loginId: login, email, name: String(form.get('name')), password, passwordConfirmation,
@@ -129,8 +133,8 @@ export function SignupPage() {
       <Field label="이메일" name="email" type="email" value={email} onChange={(event) => setEmail(event.target.value)}
         autoComplete="email" placeholder="name@example.com" required maxLength={254} end={duplicate('email', email)} />
       {checkLabel('email', email)}
-      <Field label="비밀번호" name="password" type="password" placeholder="10자 이상" autoComplete="new-password" required minLength={10} maxLength={72} />
-      <Field label="비밀번호 확인" name="passwordConfirmation" type="password" autoComplete="new-password" required minLength={10} maxLength={72} />
+      <Field label="비밀번호" name="password" type="password" placeholder={passwordHint} autoComplete="new-password" required minLength={minPasswordLength} maxLength={72} />
+      <Field label="비밀번호 확인" name="passwordConfirmation" type="password" autoComplete="new-password" required minLength={minPasswordLength} maxLength={72} />
       <div className="agreements">
         <label><input type="checkbox" name="terms" required /><span><Link to="/terms" target="_blank" rel="noopener">서비스 이용약관</Link> 동의 (필수)</span></label>
         <label><input type="checkbox" name="privacy" required /><span><Link to="/privacy" target="_blank" rel="noopener">개인정보 수집 및 이용</Link> 동의 (필수)</span></label>
@@ -149,12 +153,16 @@ export function PasswordPage({ required }: { required: boolean }) {
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const form = new FormData(event.currentTarget)
+    const newPassword = String(form.get('newPassword'))
+    const passwordConfirmation = String(form.get('passwordConfirmation'))
+    const validation = passwordError(newPassword, passwordConfirmation)
+    setError(validation)
+    if (validation) return
     setBusy(true)
     setError('')
     try {
       await changePassword({
-        currentPassword: String(form.get('currentPassword')), newPassword: String(form.get('newPassword')),
-        passwordConfirmation: String(form.get('passwordConfirmation')),
+        currentPassword: String(form.get('currentPassword')), newPassword, passwordConfirmation,
       })
       navigate('/login', { replace: true, state: { announcement: '비밀번호가 변경되었습니다. 새 비밀번호로 로그인해 주세요.' } })
     } catch (error) {
@@ -169,8 +177,8 @@ export function PasswordPage({ required }: { required: boolean }) {
     <p className="intro">{required ? '스튜디오를 이용하려면 초기 비밀번호를 변경해 주세요.' : '변경하면 모든 기기에서 다시 로그인해야 합니다.'}</p>
     <form onSubmit={submit}>
       <Field label="현재 비밀번호" name="currentPassword" type="password" autoComplete="current-password" required maxLength={72} />
-      <Field label="새 비밀번호" name="newPassword" type="password" autoComplete="new-password" placeholder="10자 이상" required minLength={10} maxLength={72} />
-      <Field label="새 비밀번호 확인" name="passwordConfirmation" type="password" autoComplete="new-password" required minLength={10} maxLength={72} />
+      <Field label="새 비밀번호" name="newPassword" type="password" autoComplete="new-password" placeholder={passwordHint} required minLength={minPasswordLength} maxLength={72} />
+      <Field label="새 비밀번호 확인" name="passwordConfirmation" type="password" autoComplete="new-password" required minLength={minPasswordLength} maxLength={72} />
       <Notice>{error}</Notice>
       <button className="button primary full" disabled={busy}>{busy ? '변경 중…' : <><Check size={17} /> 비밀번호 변경</>}</button>
     </form>

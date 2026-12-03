@@ -85,6 +85,31 @@ class AuthenticationTest {
     }
 
     @Test
+    void signupAndPasswordChangeRequireAtLeastEightCharacters() throws Exception {
+        String login = newLogin();
+        String initial = UUID.randomUUID().toString().substring(0, 8);
+        var fields = signup(login);
+        fields.put("password", initial.substring(0, 7));
+        fields.put("passwordConfirmation", initial.substring(0, 7));
+        expect(request("POST", "/auth/signup", fields, null, null, true), 400);
+        fields.put("password", initial);
+        fields.put("passwordConfirmation", initial);
+        expect(request("POST", "/auth/signup", fields, null, null, true), 201);
+        status(find(login).path("id").asText(), "APPROVED", "", 200);
+
+        var session = signIn(login, initial);
+        String replacement = "나의새비밀번호!";
+        var change = new java.util.HashMap<>(Map.of("currentPassword", initial,
+                "newPassword", replacement.substring(0, 7), "passwordConfirmation", replacement.substring(0, 7)));
+        expect(request("PATCH", "/users/me/password", change, session.access(), null, false), 400);
+        change.put("newPassword", replacement);
+        change.put("passwordConfirmation", replacement);
+        expect(request("PATCH", "/users/me/password", change, session.access(), null, false), 204);
+        expect(login(login, initial), 401);
+        signIn(login, replacement);
+    }
+
+    @Test
     void bootstrapDoesNotResetTheAdministratorAndListFiltersWork() throws Exception {
         initializeAdministrator.run(null);
         expect(login("phase1-admin", BOOTSTRAP), 401);
@@ -363,6 +388,57 @@ class AuthenticationTest {
         assertThat(process.waitFor(10, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
         assertThat(process.exitValue()).isZero();
         return java.nio.file.Files.readAllBytes(file);
+    }
+
+    @Test
+    void validatesStructuredAiSuggestionsWithoutSavingOrRendering() throws Exception {
+        String login = newLogin();
+        String memberId = approved(login);
+        String token = signIn(login, USER_PASSWORD).access();
+        expect(request("PUT", "/admin/users/" + memberId + "/quota",
+                Map.of("maxDurationSeconds", 2), admin.access(), null, false), 200);
+        String base = project(token, "AI 편집 검증");
+        String first = storedSource(base, photo(0x226699), token);
+        String second = storedSource(base, photo(0x996622), token);
+        String foreign = storedSource(project(admin.access(), "관리자 원본"), photo(0x11ffaa), admin.access());
+        String path = base + "/edit-plan/validate-suggestion";
+
+        var scene = scene(first, 15);
+        var plan = editPlan(List.of(scene));
+        var suggestion = new java.util.HashMap<>(Map.of("title", "여행 영상", "theme", "여행", "durationMs", 1500,
+                "durationReason", "풍경을 보여 주는 장면입니다.", "selection", "CURATED", "plan", plan,
+                "groups", List.of(Map.of("title", "도입", "firstScene", 1, "lastScene", 1)),
+                "omissions", List.of(Map.of("sourceId", second, "reason", "유사한 장면입니다."))));
+        var accepted = body(expect(request("POST", path, suggestion, token, null, false), 200));
+        assertThat(accepted.path("plan").path("scenes").get(0).path("sourceId").asText()).isEqualTo(first);
+        expect(request("POST", path, suggestion, admin.access(), null, false), 404);
+
+        suggestion.put("selection", "INCLUDE_ALL");
+        expect(request("POST", path, suggestion, token, null, false), 422);
+        suggestion.put("selection", "CURATED");
+        suggestion.put("durationMs", 1600);
+        expect(request("POST", path, suggestion, token, null, false), 422);
+        suggestion.put("durationMs", 2100);
+        scene.put("length", 21);
+        assertThat(body(expect(request("POST", path, suggestion, token, null, false), 422)).path("code").asText())
+                .isEqualTo("VIDEO_DURATION_LIMIT");
+        suggestion.put("durationMs", 1500);
+        scene.put("length", 15);
+        scene.put("sourceId", foreign);
+        expect(request("POST", path, suggestion, token, null, false), 422);
+        scene.put("sourceId", first);
+        scene.put("length", "15");
+        expect(request("POST", path, suggestion, token, null, false), 400);
+        scene.put("length", 15);
+        scene.put("unknown", "extra");
+        expect(request("POST", path, suggestion, token, null, false), 400);
+        scene.remove("unknown");
+        scene.remove("start");
+        expect(request("POST", path, suggestion, token, null, false), 400);
+
+        var draft = body(expect(request("GET", base + "/edit-plan", null, token, null, false), 200));
+        assertThat(draft.path("revision").asInt()).isZero();
+        assertThat(body(expect(request("GET", base + "/jobs", null, token, null, false), 200)).isEmpty()).isTrue();
     }
 
     @Test

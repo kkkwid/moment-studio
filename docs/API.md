@@ -68,3 +68,9 @@
 - `POST /projects/{id}/render-edit`는 저장된 `{revision}`을 받아 202 작업을 반환한다. 작업에 편집본을 복사해 이후 수정으로부터 분리한다. 실패 후 재요청에는 접수 당시의 설정을 적용한다.
 - 편집본에는 `aspect,quality,fit,music,musicVolume,originalVolume,scenes`가 있다. 장면은 `sourceId,start,length,caption,tone,motion,transition`이며 start와 length의 단위는 0.1초다.
 - 원본 목록은 `id,label,format,durationMs,audio`를 제공한다. 업로드 및 묶음 한도는 기존 사진과 동영상을 함께 집계한다. 작업 응답의 `durationMs`는 정밀한 출력 길이를, 기존 `seconds`는 올림한 초를 표시한다.
+
+## PHASE 4 편집 제안 검증
+
+`POST /projects/{id}/edit-plan/validate-suggestion`은 소유자가 보낸 AI 응답 JSON을 [편집 제안 스키마](../backend/src/main/resources/ai/edit-suggestion.schema.json)에 맞는 DTO와 현재 프로젝트 정책으로 검증한다. 응답은 200과 검증된 제안이며 DB 저장, 렌더 접수, 외부 API 요청 없이 동작한다. 원본 소유권, 장면 길이의 합, 회원별 최대 길이, 선택·제외 원본 및 그룹의 순서를 확인한다. 그룹의 장면 번호는 1부터 시작한다. 스키마 오류는 400, 본문이 896 KiB를 넘으면 413, 편집 내용이 프로젝트 조건과 일치하지 않으면 422를 반환한다.
+
+제안의 `plan`은 기존 편집본과 같은 형식이다. 모든 원본을 포함하는 `INCLUDE_ALL`은 제외 배열이 비어 있어야 한다. `CURATED`에서는 사용하지 않은 원본의 ID와 각각의 이유를 포함한다. 외부 모델 호출과 편집 화면 적용은 후속 작업이다.
