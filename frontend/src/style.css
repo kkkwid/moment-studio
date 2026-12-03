@@ -243,3 +243,9 @@ td small { display: block; margin-top: 4px; }
 .shorts-check { display: flex; align-items: center; gap: 8px; margin: 4px 0; }
 .shorts-cut { min-width: 0; display: grid; gap: 8px; border: 1px solid var(--line); border-radius: 8px; padding: 12px; }
 .shorts-cut > .button { justify-self: start; }
+.admin-overview { margin-top: 16px; }
+.service-notice { margin: 12px auto; padding: 10px 14px; width: min(calc(100% - 32px), 1080px); overflow-wrap: anywhere; white-space: pre-wrap; }
+.project-section .field > :is(select, textarea) {
+  width: 100%; min-width: 0; min-height: 42px; border: 1px solid var(--line); border-radius: 8px;
+  padding: 8px 10px; background: var(--input); color: var(--text);
+}

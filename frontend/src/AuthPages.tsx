@@ -3,6 +3,7 @@ import { useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
 import { Link, useNavigate, useLocation } from 'react-router-dom'
 import { changePassword, checkAvailability, errorMessage, signIn, signUp } from './api'
+import { ServiceNotice } from './AdminOperations'
 import { Brand, Field, Notice, ThemeButton } from './ui'
 
 const minPasswordLength = 8
@@ -19,7 +20,7 @@ export function AuthLayout({ children }: { children: ReactNode }) {
   return <div className="auth-layout">
     <div className="auth-panel">
       <header className="auth-header"><Brand /><ThemeButton /></header>
-      <main className="auth-main">{children}</main>
+      <ServiceNotice /><main className="auth-main">{children}</main>
       <footer className="auth-footer"><span>© Moment Studio</span><div><Link to="/terms">이용약관</Link><Link to="/privacy">개인정보 처리방침</Link></div></footer>
     </div>
     <aside className="auth-visual">

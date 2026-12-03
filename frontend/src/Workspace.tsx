@@ -10,6 +10,7 @@ import { EditorRoute } from './Editor'
 import { AccountVideoPolicy, AdminVideoPolicy } from './VideoPolicy'
 import { ShortsProjects, ShortsRoute } from './Shorts'
 import { WithdrawPage } from './WithdrawPage'
+import { AuditPage, ServiceNotice, ServiceSettingsPage, VideoOverview } from './AdminOperations'
 import { AdminJobs } from './AdminJobs'
 import { MembersPage } from './MembersPage'
 import { Brand, dateText, Notice, StatusPill, ThemeButton } from './ui'
@@ -43,6 +44,7 @@ export function Workspace({ account }: { account: Account }) {
         disabled={busy} title="로그아웃" aria-label="로그아웃"><LogOut size={18} /></button></div>
     </header>
     <Notice>{error}</Notice>
+    <ServiceNotice />
     <Routes>
       <Route path="/" element={<main className="workspace-main">
         <section className="workspace-cover">
@@ -77,6 +79,8 @@ export function Workspace({ account }: { account: Account }) {
         <Route path="/admin" element={<AdminDashboard accountId={account.id} />} />
         <Route path="/admin/policies/video" element={<AdminVideoPolicy accountId={account.id} />} />
         <Route path="/admin/quotas/:id" element={<AdminVideoPolicy accountId={account.id} />} />
+        <Route path="/admin/service-settings" element={<ServiceSettingsPage accountId={account.id} />} />
+        <Route path="/admin/audit" element={<AuditPage accountId={account.id} />} />
         <Route path="/admin/video-jobs" element={<AdminJobs accountId={account.id} />} />
         <Route path="/admin/shorts" element={<ShortsProjects accountId={account.id} />} />
         <Route path="/admin/shorts/:id" element={<ShortsRoute accountId={account.id} />} />
@@ -99,6 +103,8 @@ function AdminDashboard({ accountId }: { accountId: string }) {
   return <main className="workspace-main">
     <div className="page-heading"><div><p className="eyebrow">MANAGEMENT</p><h1>관리자 대시보드</h1></div>
       <div className="video-actions">
+        <Link className="button outline" to="/admin/service-settings">서비스 설정</Link>
+        <Link className="button outline" to="/admin/audit">감사 기록</Link>
         <Link className="button outline" to="/admin/video-jobs">영상 작업 관리</Link>
         <Link className="button outline" to="/admin/shorts">Shorts Studio</Link>
         <Link className="button outline" to="/admin/policies/video">영상 이용 정책</Link>
@@ -108,5 +114,6 @@ function AdminDashboard({ accountId }: { accountId: string }) {
     {summary.error && <Notice>{errorMessage(summary.error)}</Notice>}
     {summary.data && <div className="stats">{counters.map(({ key, label, icon: Icon }) =>
       <article className="panel stat" key={key}><Icon size={21} /><p>{label}</p><strong>{summary.data[key].toLocaleString('ko-KR')}</strong></article>)}</div>}
+    <VideoOverview accountId={accountId} />
   </main>
 }
