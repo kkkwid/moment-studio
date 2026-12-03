@@ -1,0 +1,3 @@
+moment:
+  security:
+    cookie-secure: ${COOKIE_SECURE:false}

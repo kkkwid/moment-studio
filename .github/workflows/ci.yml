@@ -1,0 +1,56 @@
+name: PHASE 1 검증
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: phase-one-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Secret 검사
+        run: docker run --rm --network none -v "$PWD:/repo:ro" ghcr.io/gitleaks/gitleaks:v8.30.0 git /repo --redact --log-opts=--all
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: 백엔드 및 PostgreSQL 통합 테스트
+        working-directory: backend
+        run: ./mvnw -B -ntp verify
+      - name: 프런트엔드 빌드와 의존성 검사
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run lint
+          npm run build
+          npm audit --audit-level=high
+          npx playwright install --with-deps chromium
+      - name: Compose 빌드 및 시작
+        run: |
+          ./scripts/init-local.sh
+          ./scripts/start.sh
+      - name: 브라우저 통합 테스트
+        run: ./scripts/test-browser.sh
+      - name: 테스트 서비스 종료
+        if: always()
+        run: |
+          if [ -f .env.local ]; then ./scripts/stop.sh; fi
