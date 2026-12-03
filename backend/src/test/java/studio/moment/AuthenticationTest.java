@@ -391,6 +391,44 @@ class AuthenticationTest {
     }
 
     @Test
+    void shortsProjectsRequireAdministratorRightsAndAnEligibleSource() throws Exception {
+        String memberLogin = newLogin();
+        approved(memberLogin);
+        String member = signIn(memberLogin, USER_PASSWORD).access();
+        String root = "/admin/shorts/projects";
+        expect(request("GET", root, null, member, null, false), 403);
+        expect(request("POST", root, Map.of("title", "숏폼", "rightsConfirmed", false),
+                admin.access(), null, false), 400);
+        var created = body(expect(request("POST", root, Map.of("title", "숏폼", "rightsConfirmed", true),
+                admin.access(), null, false), 201));
+        String id = created.path("id").asText();
+        String project = root + "/" + id;
+        expect(request("GET", "/projects/" + id, null, admin.access(), null, false), 404);
+        expect(request("GET", project, null, member, null, false), 403);
+        expect(http.send(upload(project + "/source", photo(33), admin.access()),
+                HttpResponse.BodyHandlers.ofString()), 422);
+        byte[] source = shortsMovie();
+        var uploaded = body(expect(http.send(upload(project + "/source", source, admin.access()),
+                HttpResponse.BodyHandlers.ofString()), 201));
+        assertThat(uploaded.path("durationMs").asInt()).isEqualTo(62_000);
+        expect(http.send(upload(project + "/source", source, admin.access()),
+                HttpResponse.BodyHandlers.ofString()), 409);
+        var details = body(expect(request("GET", project, null, admin.access(), null, false), 200));
+        assertThat(details.path("source").path("id").asText()).isEqualTo(uploaded.path("id").asText());
+    }
+
+    private static byte[] shortsMovie() throws Exception {
+        var file = java.nio.file.Files.createTempFile(TEST_STORAGE, "shorts-source-", ".mp4");
+        var process = new ProcessBuilder("ffmpeg", "-nostdin", "-loglevel", "error", "-y",
+                "-f", "lavfi", "-i", "color=c=green:size=160x120:rate=15",
+                "-t", "62", "-c:v", "libx264", "-threads", "2", file.toString())
+                .redirectError(ProcessBuilder.Redirect.DISCARD).start();
+        assertThat(process.waitFor(10, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+        assertThat(process.exitValue()).isZero();
+        return java.nio.file.Files.readAllBytes(file);
+    }
+
+    @Test
     void validatesStructuredAiSuggestionsWithoutSavingOrRendering() throws Exception {
         String login = newLogin();
         String memberId = approved(login);

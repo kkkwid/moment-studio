@@ -47,8 +47,12 @@ class MediaService {
     }
 
     Page list(UUID owner, UUID project, int page) {
+        return list(owner, project, page, ProjectService.Kind.PROJECT);
+    }
+
+    Page list(UUID owner, UUID project, int page, ProjectService.Kind kind) {
         if (page < 0) throw ApiError.invalid("페이지 번호를 확인해 주세요.");
-        projects.get(owner, project);
+        projects.get(owner, project, kind);
         var rows = jdbc.query("""
                 select id, label, bytes, format, duration_ms, audio, expires_at from tb_project_photo
                 where project_id = ? and removed_at is null and expires_at > now() order by sequence
@@ -58,26 +62,40 @@ class MediaService {
     }
 
     Photo upload(UUID owner, UUID project, String originalName, long contentLength, InputStream input) {
-        projects.get(owner, project);
+        return upload(owner, project, originalName, contentLength, input, ProjectService.Kind.PROJECT);
+    }
+
+    Photo upload(UUID owner, UUID project, String originalName, long contentLength, InputStream input, ProjectService.Kind kind) {
+        projects.get(owner, project, kind);
         String label = label(originalName);
-        guard.beginUpload(contentLength);
+        long maxBytes = kind == ProjectService.Kind.SHORTS ? ResourceGuard.MAX_SHORT_SOURCE_BYTES : ResourceGuard.MAX_FILE_BYTES;
+        guard.beginUpload(contentLength, maxBytes);
         try {
-            var staged = storage.stage(input);
+            var staged = storage.stage(input, maxBytes);
             try {
-                return transactions.execute(status -> admit(owner, project, label, staged));
+                return transactions.execute(status -> admit(owner, project, label, staged, kind));
             } finally {
                 storage.discard(staged.path());
             }
         } finally {
-            guard.endUpload();
+            guard.endUpload(maxBytes);
         }
     }
 
-    private Photo admit(UUID owner, UUID project, String label, VideoStorage.Staged staged) {
+    private Photo admit(UUID owner, UUID project, String label, VideoStorage.Staged staged, ProjectService.Kind kind) {
         var policy = quota.lockPolicy(owner);
-        projects.get(owner, project);
+        projects.get(owner, project, kind);
         projects.requireIdle(project);
         var usage = projectUsage(project);
+        if (kind == ProjectService.Kind.SHORTS) {
+            if (!policy.administratorExemption()) throw ApiError.forbidden();
+            if (usage.count() != 0) {
+                throw new ApiError(409, "SHORTS_SOURCE_EXISTS", "이미 원본이 등록된 프로젝트입니다.");
+            }
+            if (staged.media().durationMs() == null || staged.media().durationMs() < 30_000) {
+                throw new ApiError(422, "SHORTS_SOURCE_DURATION", "30초 이상인 동영상을 등록해 주세요.");
+            }
+        }
         var duplicate = jdbc.queryForObject("""
                 select exists (select 1 from tb_project_photo where project_id = ? and sha256 = ?
                                and removed_at is null and expires_at > now())

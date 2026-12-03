@@ -38,7 +38,7 @@ class VideoStorage {
     Path render(UUID id) { return root.resolve("renders").resolve(id.toString()); }
     Instant expiry() { return Instant.now().plus(settings.retentionHours(), ChronoUnit.HOURS); }
 
-    Staged stage(InputStream input) {
+    Staged stage(InputStream input, long maxBytes) {
         Path path;
         try {
             path = Files.createTempFile(root.resolve("staging"), "photo-", ".part");
@@ -54,7 +54,7 @@ class VideoStorage {
                 int count;
                 while ((count = stream.read(buffer)) != -1) {
                     bytes += count;
-                    if (bytes > ResourceGuard.MAX_FILE_BYTES) throw ResourceGuard.fileTooLarge();
+                    if (bytes > maxBytes) throw ResourceGuard.fileTooLarge(maxBytes);
                     output.write(buffer, 0, count);
                 }
             }
