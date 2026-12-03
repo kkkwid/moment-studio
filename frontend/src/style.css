@@ -237,3 +237,9 @@ td small { display: block; margin-top: 4px; }
 .editor-scene-title svg { color: var(--accent-text); }
 .editor-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px; }
 @media (max-width: 730px) { .editor-layout { grid-template-columns: 1fr; } }
+
+.shorts-column, .shorts-form { display: grid; gap: 12px; min-width: 0; }
+.shorts-form > .button { justify-self: start; }
+.shorts-check { display: flex; align-items: center; gap: 8px; margin: 4px 0; }
+.shorts-cut { min-width: 0; display: grid; gap: 8px; border: 1px solid var(--line); border-radius: 8px; padding: 12px; }
+.shorts-cut > .button { justify-self: start; }

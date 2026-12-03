@@ -7,7 +7,7 @@ import { api, errorMessage } from './api'
 import { Notice } from './ui'
 import { useVideoPolicy } from './VideoPolicy'
 
-const ratios = { LANDSCAPE: '가로 16:9', PORTRAIT: '세로 9:16', SQUARE: '정사각형 1:1' } as const
+const ratios = { LANDSCAPE: '가로 16:9', PORTRAIT: '세로 9:16', SQUARE: '정사각형 1:1', SOCIAL: '세로 4:5' } as const
 const qualities = { HD: 'HD 720p', FHD: 'FHD 1080p' } as const
 const fills = { FIT: '원본 전체와 여백', CROP: '가득 채우기', BLUR: '흐린 배경' } as const
 const tracks = { NONE: '없음', AMBIENT: '잔잔한 앰비언트', PULSE: '경쾌한 펄스' } as const

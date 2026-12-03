@@ -208,3 +208,47 @@ test('HEIC·MOV를 장면으로 편집하고 저장한 설정으로 MP4 생성',
   await expect(page.getByText(/세로 9:16 · 2\.5초/)).toBeVisible()
   await expect(page.getByRole('link', { name: '다시 편집' })).toBeVisible()
 })
+
+test('Shorts Studio에서 두 세로 클립을 만들고 ZIP으로 다운로드', async ({ page }, testInfo) => {
+  test.setTimeout(90_000)
+  await loginAdministrator(page)
+  await page.getByRole('link', { name: '관리자', exact: true }).click()
+  await page.getByRole('link', { name: 'Shorts Studio', exact: true }).click()
+
+  const title = '숏폼 테스트 ' + randomBytes(5).toString('hex')
+  await page.getByLabel('숏폼 프로젝트 이름').fill(title)
+  await page.getByRole('checkbox', { name: /사용하고 편집할 권리/ }).check()
+  await page.getByRole('button', { name: '숏폼 프로젝트 만들기' }).click()
+  await expect(page.getByRole('heading', { name: title, exact: true })).toBeVisible()
+
+  const source = testInfo.outputPath('shorts-source.mp4')
+  await mkdir(dirname(source), { recursive: true })
+  await promisify(execFile)('ffmpeg', ['-nostdin', '-loglevel', 'error', '-y',
+    '-f', 'lavfi', '-i', 'color=c=red:size=160x120:rate=15', '-t', '62',
+    '-c:v', 'libx264', '-threads', '2', source])
+  await page.getByLabel('원본 동영상 선택').setInputFiles(source)
+  await page.getByRole('button', { name: '원본 업로드' }).click()
+  await expect(page.getByText('shorts-source.mp4', { exact: true })).toBeVisible()
+  await page.getByRole('button', { name: '균등 구간 제안' }).click()
+  await expect(page.getByRole('group', { name: '클립 2' })).toBeVisible()
+  await page.getByLabel('시작 (초)', { exact: true }).first().fill('0.5')
+  await page.getByLabel('자막 (선택)').first().fill('숏폼 테스트 자막')
+  await page.getByRole('button', { name: '클립 생성' }).click()
+  await expect(page.getByText('생성 완료', { exact: true })).toHaveCount(2, { timeout: 60_000 })
+
+  const previewing = page.waitForResponse((response) => new URL(response.url()).pathname.endsWith('/preview'))
+  await page.getByRole('button', { name: '미리보기', exact: true }).first().click()
+  expect([200, 206]).toContain((await previewing).status())
+  await expect(page.locator('video[controls]')).toBeVisible()
+
+  await page.getByRole('button', { name: '최근 2개 선택' }).click()
+  const receiving = page.waitForEvent('download')
+  await page.getByRole('button', { name: '선택한 클립 ZIP 다운로드 (2)' }).click()
+  const download = await receiving
+  expect(download.suggestedFilename()).toMatch(/^shorts-.+\.zip$/)
+  expect(await download.failure()).toBeNull()
+
+  await page.getByRole('button', { name: '개별 수정' }).last().click()
+  await expect(page.getByLabel('자막 (선택)')).toHaveValue('숏폼 테스트 자막')
+  await expect(page.getByLabel('시작 (초)', { exact: true })).toHaveValue('0.5')
+})

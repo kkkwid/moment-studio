@@ -11,14 +11,14 @@ type Project = { id: string; title: string; updatedAt: string }
 type Page<T> = { items: T[]; hasMore: boolean }
 type Photo = { id: string; label: string; bytes: number; format: string; durationMs: number | null; expiresAt: string }
 type Photos = Page<Photo> & { usage: { count: number; bytes: number; videoCount: number } }
-type Aspect = 'LANDSCAPE' | 'PORTRAIT' | 'SQUARE'
+type Aspect = 'LANDSCAPE' | 'PORTRAIT' | 'SQUARE' | 'SOCIAL'
 type Job = {
   id: string; durationMs: number; aspect: Aspect; status: 'QUEUED' | 'RENDERING' | 'COMPLETED' | 'FAILED' | 'CANCELLED'
   processedPhotos: number; totalPhotos: number; expiresAt: string | null; errorCode: string | null; createdAt: string
 }
 type Upload = { file: File; status: '대기' | '업로드 중' | '완료' | '실패' | '취소'; sent: number; error?: string }
 
-const aspects: Record<Aspect, string> = { LANDSCAPE: '가로 16:9', PORTRAIT: '세로 9:16', SQUARE: '정사각형 1:1' }
+const aspects: Record<Aspect, string> = { LANDSCAPE: '가로 16:9', PORTRAIT: '세로 9:16', SQUARE: '정사각형 1:1', SOCIAL: '세로 4:5' }
 const jobStatus = { QUEUED: '대기 중', RENDERING: '생성 중', COMPLETED: '생성 완료', FAILED: '생성 실패', CANCELLED: '취소됨' }
 const failures: Record<string, string> = { FFMPEG_FAILED: '사진을 MP4로 변환하지 못했습니다.',
   RENDER_TIMEOUT: '영상 생성 제한 시간을 넘었습니다.', STORAGE_UNAVAILABLE: '서버 저장 공간이 부족합니다.',
@@ -228,7 +228,7 @@ function ProjectPage({ accountId, id }: { accountId: string; id: string }) {
   </main>
 }
 
-function VideoResult({ id, expires, editor, remove }: { id: string; expires: string; editor: string; remove: () => void }) {
+export function VideoResult({ id, expires, editor, remove }: { id: string; expires: string; editor?: string; remove?: () => void }) {
   const url = '/api/v1/videos/' + id
   const [preview, setPreview] = useState(0)
   const [playerError, setPlayerError] = useState(false)
@@ -246,8 +246,8 @@ function VideoResult({ id, expires, editor, remove }: { id: string; expires: str
     <div className="video-actions">
       <button className="button outline small" disabled={action.isPending} onClick={() => action.mutate('preview')}><Play size={15} /> 미리보기</button>
       <button className="button outline small" disabled={action.isPending} onClick={() => action.mutate('download')}><Download size={15} /> MP4 다운로드</button>
-      <Link className="button outline small" to={editor}>다시 편집</Link>
-      <button className="button outline small" onClick={remove}>영상 삭제</button>
+      {editor && <Link className="button outline small" to={editor}>다시 편집</Link>}
+      {remove && <button className="button outline small" onClick={remove}>영상 삭제</button>}
     </div>
     <Notice>{action.error && errorMessage(action.error)}</Notice>
     {preview > 0 && <video key={preview} controls playsInline preload="metadata" src={url + '/preview'} onError={() => setPlayerError(true)} />}
@@ -255,7 +255,7 @@ function VideoResult({ id, expires, editor, remove }: { id: string; expires: str
   </>
 }
 
-function Pager({ page, more, change }: { page: number; more: boolean; change: (page: number) => void }) {
+export function Pager({ page, more, change }: { page: number; more: boolean; change: (page: number) => void }) {
   if (page === 0 && !more) return null
   return <div className="video-actions"><button className="button outline small" disabled={page === 0} onClick={() => change(page - 1)}>이전</button>
     <span>{page + 1} 페이지</span><button className="button outline small" disabled={!more} onClick={() => change(page + 1)}>다음</button></div>
