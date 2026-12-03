@@ -18,7 +18,7 @@ RUN --mount=type=cache,target=/root/.m2 --mount=type=secret,id=proxy_ca \
     mvn "$@" -B -ntp -DskipTests package && rm -f /tmp/maven-settings.xml /tmp/build-cacerts
 
 FROM eclipse-temurin:21-jre-noble
-RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg curl \
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg curl libheif-examples libheif-plugin-libde265 fonts-noto-cjk \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd --gid 10001 moment && useradd --uid 10001 --gid moment --no-create-home moment \
     && install -d -o moment -g moment /var/lib/moment

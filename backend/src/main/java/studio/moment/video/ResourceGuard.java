@@ -24,7 +24,8 @@ class ResourceGuard {
     @Validated
     @ConfigurationProperties("moment.video")
     record Settings(@NotNull Path storage, @Min(1) int minFreeDiskMb, @Min(1) int retentionHours,
-                    @NotNull String ffmpeg, @NotNull Duration renderTimeout) {
+                    @NotNull String ffmpeg, @NotNull String ffprobe, @NotNull String heifConvert,
+                    @NotNull Path captionFont, @NotNull Duration renderTimeout) {
         @AssertTrue(message = "Render timeout must be positive and no longer than one hour")
         public boolean isRenderTimeoutValid() {
             return renderTimeout != null && !renderTimeout.isNegative() && !renderTimeout.isZero()
@@ -64,6 +65,6 @@ class ResourceGuard {
     }
 
     static ApiError fileTooLarge() {
-        return new ApiError(413, "FILE_TOO_LARGE", "사진 한 장당 32 MiB까지 업로드할 수 있습니다.");
+        return new ApiError(413, "FILE_TOO_LARGE", "파일당 32 MiB까지 업로드할 수 있습니다.");
     }
 }

@@ -24,7 +24,10 @@ class PhotoRenderer {
     private final ResourceGuard guard;
     private final ResourceGuard.Settings settings;
 
-    PhotoRenderer(VideoStorage storage, ResourceGuard guard, ResourceGuard.Settings settings) {
+    private final SourceInspector inspector;
+
+    PhotoRenderer(VideoStorage storage, ResourceGuard guard, ResourceGuard.Settings settings, SourceInspector inspector) {
+        this.inspector = inspector;
         this.storage = storage;
         this.guard = guard;
         this.settings = settings;
@@ -34,7 +37,9 @@ class PhotoRenderer {
         return count * 4L * 1024 * 1024 + seconds * 400_000L + 4L * 1024 * 1024;
     }
 
-    Path render(UUID job, int seconds, VideoJobs.Aspect aspect, List<UUID> photos, IntConsumer progress)
+    record Source(UUID id, String format) {}
+
+    Path render(UUID job, int seconds, VideoJobs.Aspect aspect, List<Source> photos, IntConsumer progress)
             throws IOException, InterruptedException {
         guard.requireDisk(reserve(seconds, photos.size()));
         Path dir = Files.createDirectory(storage.render(job));
@@ -44,7 +49,15 @@ class PhotoRenderer {
             checkDeadline(deadline);
             guard.requireDisk(4L * 1024 * 1024);
             String name = imageName(i);
-            normalize(storage.photo(photos.get(i)), dir.resolve(name), aspect);
+            var entry = photos.get(i);
+            var source = storage.photo(entry.id());
+            if (entry.format().equals("heic")) {
+                long remaining = deadline - System.nanoTime();
+                if (remaining <= 0) throw new ApiError(422, "RENDER_TIMEOUT", "영상 생성 제한 시간을 넘었습니다.");
+                source = inspector.heif(source, dir.resolve("heif-" + i + ".jpg"),
+                        Duration.ofNanos(remaining), () -> guard.requireDisk(0));
+            }
+            normalize(source, dir.resolve(name), aspect);
             long end = (i + 1L) * seconds * FPS / photos.size();
             long begin = i * (long) seconds * FPS / photos.size();
             manifest.append("file ").append(name).append("\nduration ")

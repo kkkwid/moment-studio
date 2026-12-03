@@ -45,4 +45,7 @@ moment:
     min-free-disk-mb: ${MIN_FREE_DISK_SPACE_MB:512}
     retention-hours: ${STORAGE_RETENTION_HOURS:24}
     ffmpeg: ${FFMPEG_PATH:ffmpeg}
+    ffprobe: ${FFPROBE_PATH:ffprobe}
+    heif-convert: ${HEIF_CONVERT_PATH:heif-convert}
+    caption-font: ${CAPTION_FONT_PATH:/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc}
     render-timeout: ${RENDER_TIMEOUT:15m}

@@ -35,3 +35,7 @@ AI, 사용량 제한, 저장소, FFmpeg 제어용 환경변수는 사용 기능�
 | RENDER_TIMEOUT | `15m`. 사진 정규화와 인코딩 전체 시간 제한 |
 
 직접 통합 테스트를 실행할 컴퓨터에는 libx264를 포함한 FFmpeg와 FFprobe가 필요하다. 일반 회원 기본 한도와 회원별 예외는 관리자 화면에서 수정하며 DB에 보관한다.
+
+## PHASE 3 편집 환경변수
+
+Docker 이미지는 `libheif-examples`, HEVC 디코더 플러그인 및 `fonts-noto-cjk`를 설치한다. 로컬 통합 테스트에도 `heif-convert`, FFmpeg/FFprobe(libx264 및 drawtext 지원), Noto Sans CJK가 필요하다. 직접 실행할 때는 `HEIF_CONVERT_PATH`, `FFPROBE_PATH`, `CAPTION_FONT_PATH`로 기본 경로를 재정의할 수 있다. 글꼴 기본값은 `/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc`이다.

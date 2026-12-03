@@ -333,6 +333,195 @@ class AuthenticationTest {
     }
 
     @Test
+    void inspectsHeicAndMoviesUsingTheirContents() throws Exception {
+        String login = newLogin();
+        approved(login);
+        String token = signIn(login, USER_PASSWORD).access();
+        String project = body(expect(request("POST", "/projects", Map.of("title", "혼합 원본"), token, null, false), 201))
+                .path("id").asText();
+        String path = "/projects/" + project + "/media";
+        try (var fixture = getClass().getResourceAsStream("/fixtures/still.heic")) {
+            var heic = body(expect(http.send(upload(path, fixture.readAllBytes(), token), HttpResponse.BodyHandlers.ofString()), 201));
+            assertThat(heic.path("format").asText()).isEqualTo("heic");
+            assertThat(heic.path("durationMs").isNull()).isTrue();
+        }
+        for (var format : List.of("mp4", "mov")) {
+            var video = body(expect(http.send(upload(path, movie(format), token), HttpResponse.BodyHandlers.ofString()), 201));
+            assertThat(video.path("format").asText()).isEqualTo(format);
+            assertThat(video.path("durationMs").asInt()).isEqualTo(2000);
+            assertThat(video.path("audio").asBoolean()).isTrue();
+        }
+    }
+
+    private static byte[] movie(String format) throws Exception {
+        var file = java.nio.file.Files.createTempFile(TEST_STORAGE, "source-", "." + format);
+        var process = new ProcessBuilder("ffmpeg", "-nostdin", "-loglevel", "error", "-y",
+                "-f", "lavfi", "-i", "color=c=blue:size=160x120:rate=30",
+                "-f", "lavfi", "-i", "sine=frequency=420:sample_rate=48000",
+                "-t", "2", "-c:v", "libx264", "-threads", "2", "-c:a", "aac", file.toString())
+                .redirectError(ProcessBuilder.Redirect.DISCARD).start();
+        assertThat(process.waitFor(10, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+        assertThat(process.exitValue()).isZero();
+        return java.nio.file.Files.readAllBytes(file);
+    }
+
+    @Test
+    void editsAndRendersMixedSourcesWithKoreanCaptionsAndAudio() throws Exception {
+        String login = newLogin();
+        approved(login);
+        String token = signIn(login, USER_PASSWORD).access();
+        String base = project(token, "상세 편집");
+        String still;
+        try (var fixture = getClass().getResourceAsStream("/fixtures/still.heic")) {
+            still = storedSource(base, fixture.readAllBytes(), token);
+        }
+        String video = storedSource(base, movie("mov"), token);
+        String otherProject = project(admin.access(), "다른 회원의 원본");
+        String otherPhoto = storedSource(otherProject, photo(7), admin.access());
+        expect(request("GET", base + "/edit-plan", null, admin.access(), null, false), 404);
+        expect(request("PUT", base + "/edit-plan", Map.of("revision", 0, "plan", editPlan(List.of(scene(otherPhoto, 10)))),
+                token, null, false), 422);
+        var trimmed = scene(video, 11);
+        trimmed.put("start", 5);
+        trimmed.put("motion", "STILL");
+        var plan = editPlan(List.of(trimmed, scene(still, 22)));
+        var saved = body(expect(request("PUT", base + "/edit-plan", Map.of("revision", 0, "plan", plan),
+                token, null, false), 200));
+        assertThat(saved.path("revision").asInt()).isEqualTo(1);
+        assertThat(saved.path("sources").size()).isEqualTo(2);
+        assertThat(saved.path("plan").path("scenes").get(0).path("sourceId").asText()).isEqualTo(video);
+        expect(request("PUT", base + "/edit-plan", Map.of("revision", 0, "plan", plan), token, null, false), 409);
+        var edited = body(expect(request("POST", base + "/render-edit", Map.of("revision", 1), token, null, false), 202));
+        String id = edited.path("id").asText();
+        expect(request("PUT", base + "/edit-plan", Map.of("revision", 1, "plan", editPlan(List.of(scene(still, 10)))),
+                token, null, false), 200);
+        var completed = awaitJob(id, token);
+        assertThat(completed.path("durationMs").asInt()).isEqualTo(3300);
+        assertThat(completed.path("processedPhotos").asInt()).isEqualTo(2);
+        var output = downloadVideo(id, token);
+        var metadata = inspectOutput(output);
+        var stream = metadata.path("streams").get(0);
+        assertThat(stream.path("codec_name").asText()).isEqualTo("h264");
+        assertThat(stream.path("width").asInt()).isEqualTo(1080);
+        assertThat(stream.path("height").asInt()).isEqualTo(1920);
+        assertThat(stream.path("nb_frames").asInt()).isEqualTo(99);
+        assertThat(metadata.path("streams").get(1).path("codec_name").asText()).isEqualTo("aac");
+        assertThat(metadata.path("format").path("duration").asDouble())
+                .isCloseTo(3.3, org.assertj.core.data.Offset.offset(0.05));
+        var frame = java.nio.file.Files.createTempFile(TEST_STORAGE, "caption-", ".png");
+        var image = new ProcessBuilder("ffmpeg", "-v", "error", "-y", "-ss", "0.5", "-i", output.toString(),
+                "-frames:v", "1", "-threads", "1", frame.toString()).redirectError(ProcessBuilder.Redirect.DISCARD).start();
+        assertThat(image.waitFor(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+        assertThat(image.exitValue()).isZero();
+        var pixels = javax.imageio.ImageIO.read(frame.toFile());
+        int subtitlePixels = 0;
+        for (int y = 1460; y < 1770; y++) {
+            for (int x = 0; x < pixels.getWidth(); x++) {
+                int rgb = pixels.getRGB(x, y);
+                if ((rgb & 255) > 230 && ((rgb >> 8) & 255) > 230 && ((rgb >> 16) & 255) > 230) subtitlePixels++;
+            }
+        }
+        assertThat(subtitlePixels).isGreaterThan(100);
+
+        // A still scene has no source audio. This interval must contain the selected soundtrack.
+        var audio = new ProcessBuilder("ffmpeg", "-v", "error", "-ss", "1.8", "-i", output.toString(),
+                "-t", "0.2", "-vn", "-ac", "1", "-ar", "8000", "-f", "s16le", "-")
+                .redirectError(ProcessBuilder.Redirect.DISCARD).start();
+        byte[] samples = audio.getInputStream().readNBytes(3200);
+        assertThat(audio.waitFor(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+        assertThat(audio.exitValue()).isZero();
+        var pcm = java.nio.ByteBuffer.wrap(samples).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+        int maxVolume = 0;
+        while (pcm.remaining() >= 2) maxVolume = Math.max(maxVolume, Math.abs((int) pcm.getShort()));
+        assertThat(maxVolume).isGreaterThan(100);
+    }
+
+    @Test
+    void rendersAdministratorEditBeyondMemberDurationLimit() throws Exception {
+        String login = newLogin();
+        approved(login);
+        String member = signIn(login, USER_PASSWORD).access();
+        String memberProject = project(member, "시간 한도");
+        String adminProject = project(admin.access(), "관리자 장시간");
+        var still = photo(0x2255aa);
+        var memberPlan = editPlan(List.of(scene(storedSource(memberProject, still, member), 610)));
+        expect(request("PUT", memberProject + "/edit-plan", Map.of("revision", 0, "plan", memberPlan),
+                member, null, false), 200);
+        expect(request("POST", memberProject + "/render-edit", Map.of("revision", 1), member, null, false), 422);
+        var longScene = scene(storedSource(adminProject, still, admin.access()), 610);
+        longScene.put("caption", "");
+        longScene.put("motion", "STILL");
+        longScene.put("tone", "ORIGINAL");
+        longScene.put("transition", "CUT");
+        var adminPlan = editPlan(List.of(longScene));
+        adminPlan.put("quality", "HD");
+        adminPlan.put("fit", "FIT");
+        adminPlan.put("music", "NONE");
+        expect(request("PUT", adminProject + "/edit-plan", Map.of("revision", 0, "plan", adminPlan),
+                admin.access(), null, false), 200);
+        var job = body(expect(request("POST", adminProject + "/render-edit", Map.of("revision", 1),
+                admin.access(), null, false), 202));
+        String id = job.path("id").asText();
+        awaitJob(id, admin.access());
+        var metadata = inspectOutput(downloadVideo(id, admin.access()));
+        assertThat(metadata.path("format").path("duration").asDouble())
+                .isCloseTo(61, org.assertj.core.data.Offset.offset(0.05));
+    }
+
+    private String project(String token, String title) throws Exception {
+        String id = body(expect(request("POST", "/projects", Map.of("title", title), token, null, false), 201))
+                .path("id").asText();
+        return "/projects/" + id;
+    }
+
+    private String storedSource(String project, byte[] bytes, String token) throws Exception {
+        return body(expect(http.send(upload(project + "/media", bytes, token), HttpResponse.BodyHandlers.ofString()), 201))
+                .path("id").asText();
+    }
+
+    private static java.util.Map<String, Object> scene(String id, int length) {
+        return new java.util.HashMap<>(Map.of("sourceId", id, "start", 0, "length", length,
+                "caption", "여행 기록 100% \n두 번째 줄", "tone", "WARM", "motion", "ZOOM_IN", "transition", "FADE"));
+    }
+
+    private static java.util.Map<String, Object> editPlan(List<?> scenes) {
+        return new java.util.HashMap<>(Map.of("quality", "FHD", "aspect", "PORTRAIT", "fit", "BLUR", "music", "AMBIENT",
+                "musicVolume", 25, "originalVolume", 65, "scenes", scenes));
+    }
+
+    private JsonNode awaitJob(String id, String token) throws Exception {
+        JsonNode job;
+        for (int attempts = 0; attempts < 160; attempts++) {
+            job = body(expect(request("GET", "/jobs/" + id, null, token, null, false), 200));
+            String status = job.path("status").asText();
+            if (List.of("COMPLETED", "FAILED", "CANCELLED").contains(status)) {
+                assertThat(status).as("job error: %s", job.path("errorCode").asText()).isEqualTo("COMPLETED");
+                return job;
+            }
+            Thread.sleep(250);
+        }
+        throw new AssertionError("Video renderer did not finish within 40 seconds");
+    }
+
+    private java.nio.file.Path downloadVideo(String id, String token) throws Exception {
+        var download = http.send(HttpRequest.newBuilder(uri("/videos/" + id + "/download"))
+                .header("Authorization", "Bearer " + token).GET().build(), HttpResponse.BodyHandlers.ofByteArray());
+        assertThat(download.statusCode()).isEqualTo(200);
+        var file = java.nio.file.Files.createTempFile(TEST_STORAGE, "edited-", ".mp4");
+        java.nio.file.Files.write(file, download.body());
+        return file;
+    }
+
+    private JsonNode inspectOutput(java.nio.file.Path file) throws Exception {
+        var process = new ProcessBuilder("ffprobe", "-v", "error", "-show_entries",
+                "stream=codec_name,width,height,nb_frames:format=duration", "-of", "json", file.toString())
+                .redirectErrorStream(true).start();
+        assertThat(process.waitFor(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+        assertThat(process.exitValue()).isZero();
+        return json.readTree(process.getInputStream().readAllBytes());
+    }
+
+    @Test
     void rendersTwoPhotosToAnOwnedStreamableMp4() throws Exception {
         String login = newLogin();
         String member = approved(login);

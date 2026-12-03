@@ -1,5 +1,6 @@
 package studio.moment.video;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
@@ -23,14 +24,15 @@ class VideoJobs {
         Aspect(int width, int height) { this.width = width; this.height = height; }
     }
     record Request(@Min(1) @Max(ResourceGuard.MAX_RENDER_SECONDS) int seconds, @NotNull Aspect aspect) {}
-    record Job(UUID id, UUID projectId, String status, int seconds, Aspect aspect, Instant createdAt,
+    record Job(UUID id, UUID projectId, String status, int seconds, int durationMs, Aspect aspect, Instant createdAt,
                Instant startedAt, Instant finishedAt, String errorCode, int processedPhotos, int totalPhotos,
                Instant expiresAt) {}
     record Usage(long storageBytes, long dailyRenders, long monthlyRenders) {}
 
     private static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
     private static final RowMapper<Job> JOB = (r, n) -> new Job(r.getObject("id", UUID.class),
-            r.getObject("project_id", UUID.class), r.getString("status"), r.getInt("seconds"), Aspect.valueOf(r.getString("aspect")),
+            r.getObject("project_id", UUID.class), r.getString("status"), r.getInt("seconds"),
+            r.getObject("duration_ms") == null ? r.getInt("seconds") * 1000 : r.getInt("duration_ms"), Aspect.valueOf(r.getString("aspect")),
             time(r.getTimestamp("created_at")), time(r.getTimestamp("started_at")), time(r.getTimestamp("finished_at")),
             r.getString("error_code"), r.getInt("processed_photos"), r.getInt("total_photos"), time(r.getTimestamp("expires_at")));
     private static final String ROWS = """
@@ -45,13 +47,17 @@ class VideoJobs {
     private final QuotaService quota;
     private final MediaService media;
     private final ResourceGuard guard;
+    private final EditPlans plans;
+    private final ObjectMapper json;
 
-    VideoJobs(JdbcTemplate jdbc, ProjectService projects, QuotaService quota, MediaService media, ResourceGuard guard) {
+    VideoJobs(JdbcTemplate jdbc, ProjectService projects, QuotaService quota, MediaService media, ResourceGuard guard, EditPlans plans, ObjectMapper json) {
         this.jdbc = jdbc;
         this.projects = projects;
         this.quota = quota;
         this.media = media;
         this.guard = guard;
+        this.plans = plans;
+        this.json = json;
     }
 
     List<Job> list(UUID owner, UUID project) {
@@ -69,9 +75,42 @@ class VideoJobs {
         var policy = quota.lockPolicy(owner);
         projects.get(owner, project);
         projects.requireIdle(project);
+        return enqueue(owner, project, request, null, policy);
+    }
+
+    @Transactional
+    public Job enqueueEdited(UUID owner, UUID project, long revision) {
+        var policy = quota.lockPolicy(owner);
+        projects.get(owner, project);
+        projects.requireIdle(project);
+        var plan = plans.requireRevision(project, revision);
+        return enqueue(owner, project, planRequest(plan), plan, policy);
+    }
+
+    @Transactional
+    public Job retry(UUID owner, UUID id) {
+        var policy = quota.lockPolicy(owner);
+        var previous = get(owner, id);
+        if (!List.of("FAILED", "CANCELLED").contains(previous.status())) {
+            throw new ApiError(409, "JOB_NOT_RETRYABLE", "실패하거나 취소된 작업만 다시 시작할 수 있습니다.");
+        }
+        projects.requireIdle(previous.projectId());
+        var document = jdbc.queryForObject("select edit_snapshot::text from tb_video_job where id = ?", String.class, id);
+        var plan = document == null ? null : EditPlan.decode(json, document);
+        return enqueue(owner, previous.projectId(), new Request(previous.seconds(), previous.aspect()), plan, policy);
+    }
+
+    private static Request planRequest(EditPlan plan) {
+        return new Request((plan.durationMs() + 999) / 1000, plan.aspect());
+    }
+
+    private Job enqueue(UUID owner, UUID project, Request request, EditPlan plan, QuotaService.Policy policy) {
         var usage = media.projectUsage(project);
-        if (usage.count() == 0) throw ApiError.invalid("사진을 한 장 이상 등록해 주세요.");
-        if (request.seconds() * 25L < usage.count()) {
+        if (plan == null && usage.videoCount() > 0) {
+            throw ApiError.invalid("동영상이 있는 프로젝트는 장면 편집으로 생성해 주세요.");
+        }
+        if (usage.count() == 0) throw ApiError.invalid("사진이나 동영상을 한 개 이상 등록해 주세요.");
+        if (plan == null && request.seconds() * 25L < usage.count()) {
             throw ApiError.invalid("모든 사진이 표시되도록 영상 길이를 늘려 주세요.");
         }
         if (!policy.administratorExemption()) {
@@ -90,15 +129,18 @@ class VideoJobs {
                 throw MediaService.limit("ACCOUNT_STORAGE_LIMIT", "계정 저장 공간 한도를 초과했습니다.");
             }
         }
-        guard.requireDisk(PhotoRenderer.reserve(request.seconds(), usage.count()));
+        if (plan != null) plan.validateSources(plans.sources(project));
+        guard.requireDisk(plan == null ? PhotoRenderer.reserve(request.seconds(), usage.count()) : EditRenderer.reserve(plan));
         jdbc.execute("select pg_advisory_xact_lock(73610430)");
         Long pending = jdbc.queryForObject("select count(*) from tb_video_job where status in ('QUEUED','RENDERING')", Long.class);
         if (pending >= 20) throw new ApiError(429, "RENDER_QUEUE_FULL", "영상 생성 대기열이 가득 찼습니다.");
         UUID id = UUID.randomUUID();
         jdbc.update("""
-                insert into tb_video_job(id, project_id, status, seconds, aspect, total_photos)
-                values (?, ?, 'QUEUED', ?, ?, ?)
-                """, id, project, request.seconds(), request.aspect().name(), usage.count());
+                insert into tb_video_job(id, project_id, status, seconds, aspect, total_photos, edit_snapshot, duration_ms)
+                values (?, ?, 'QUEUED', ?, ?, ?, cast(? as jsonb), ?)
+                """, id, project, request.seconds(), request.aspect().name(),
+                plan == null ? usage.count() : plan.scenes().size(), plan == null ? null : plan.encode(json),
+                plan == null ? null : plan.durationMs());
         projects.touch(project);
         return get(owner, id);
     }

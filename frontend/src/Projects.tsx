@@ -9,11 +9,11 @@ import { useVideoPolicy } from './VideoPolicy'
 
 type Project = { id: string; title: string; updatedAt: string }
 type Page<T> = { items: T[]; hasMore: boolean }
-type Photo = { id: string; label: string; bytes: number; format: string; expiresAt: string }
-type Photos = Page<Photo> & { usage: { count: number; bytes: number } }
+type Photo = { id: string; label: string; bytes: number; format: string; durationMs: number | null; expiresAt: string }
+type Photos = Page<Photo> & { usage: { count: number; bytes: number; videoCount: number } }
 type Aspect = 'LANDSCAPE' | 'PORTRAIT' | 'SQUARE'
 type Job = {
-  id: string; seconds: number; aspect: Aspect; status: 'QUEUED' | 'RENDERING' | 'COMPLETED' | 'FAILED' | 'CANCELLED'
+  id: string; durationMs: number; aspect: Aspect; status: 'QUEUED' | 'RENDERING' | 'COMPLETED' | 'FAILED' | 'CANCELLED'
   processedPhotos: number; totalPhotos: number; expiresAt: string | null; errorCode: string | null; createdAt: string
 }
 type Upload = { file: File; status: '대기' | '업로드 중' | '완료' | '실패' | '취소'; sent: number; error?: string }
@@ -23,6 +23,7 @@ const jobStatus = { QUEUED: '대기 중', RENDERING: '생성 중', COMPLETED: '�
 const failures: Record<string, string> = { FFMPEG_FAILED: '사진을 MP4로 변환하지 못했습니다.',
   RENDER_TIMEOUT: '영상 생성 제한 시간을 넘었습니다.', STORAGE_UNAVAILABLE: '서버 저장 공간이 부족합니다.',
   ACCOUNT_STORAGE_LIMIT: '계정 저장 공간이 부족합니다.', PHOTO_UNAVAILABLE: '원본 사진을 찾을 수 없습니다.',
+  SOURCE_UNAVAILABLE: '원본이 만료됐거나 삭제되었습니다.', CAPTION_FONT_UNAVAILABLE: '자막 글꼴을 사용할 수 없습니다.',
   WORKER_RESTARTED: '서버가 재시작되었습니다. 사진을 확인한 후 다시 시작하세요.' }
 export const bytesText = (value: number) => value >= 1_000_000 ? `${(value / 1_000_000).toFixed(1)} MB` : `${Math.ceil(value / 1000)} KB`
 
@@ -44,7 +45,7 @@ export function ProjectsPage({ accountId }: { accountId: string }) {
     create.mutate(String(new FormData(event.currentTarget).get('title')))
   }
   return <main className="workspace-main">
-    <div className="page-heading"><div><h1>내 프로젝트</h1><p className="intro">사진을 모아 MP4 영상을 만드세요.</p></div></div>
+    <div className="page-heading"><div><h1>내 프로젝트</h1><p className="intro">사진과 동영상으로 MP4 영상을 만드세요.</p></div></div>
     <form className="panel project-create" onSubmit={submit}>
       <Field label="새 프로젝트 이름" name="title" maxLength={100} required placeholder="예: 제주 여행" />
       <button className="button primary" disabled={create.isPending}><Plus size={17} /> 프로젝트 만들기</button>
@@ -82,7 +83,7 @@ function ProjectPage({ accountId, id }: { accountId: string; id: string }) {
     refetchInterval: (query) => query.state.data?.some((job) => job.status === 'QUEUED' || job.status === 'RENDERING') ? 1500 : false })
   const active = jobs.data?.some((job) => job.status === 'QUEUED' || job.status === 'RENDERING')
   const invalidate = () => {
-    for (const key of ['project', 'photos', 'jobs', 'usage']) void client.invalidateQueries({ queryKey: [key, accountId] })
+    for (const key of ['project', 'photos', 'jobs', 'usage', 'edit-plan']) void client.invalidateQueries({ queryKey: [key, accountId] })
   }
   const actions = useMutation({ mutationFn: async (request: () => Promise<unknown>) => request(), onSuccess: invalidate })
   const remove = useMutation({
@@ -149,7 +150,7 @@ function ProjectPage({ accountId, id }: { accountId: string; id: string }) {
       <button className="button outline" disabled={active || uploading} type="button" onClick={() => setDeleteProject(!deleteProject)}>
         <Trash2 size={16} /> 프로젝트 삭제</button></div>
     {deleteProject && <section className="panel project-section">
-      <p>이 프로젝트와 등록한 사진, 완성 영상을 삭제할까요?</p>
+      <p>이 프로젝트와 등록한 원본, 완성 영상을 삭제할까요?</p>
       <button className="button outline" type="button" onClick={() => setDeleteProject(false)}>취소</button>
       <button className="button primary" disabled={remove.isPending || active || uploading} onClick={() => remove.mutate()}>삭제 확인</button>
       <Notice>{remove.error && errorMessage(remove.error)}</Notice>
@@ -161,13 +162,13 @@ function ProjectPage({ accountId, id }: { accountId: string; id: string }) {
     <Notice>{actions.error && errorMessage(actions.error)}</Notice>
     <div className="project-layout">
       <section className="panel project-section">
-        <h2>원본 사진</h2>
-        {photos.data && <p className="intro">{photos.data.usage.count}장 · {bytesText(photos.data.usage.bytes)}
-          {policy.data?.limits && <> / 최대 {policy.data.limits.maxFiles}장 · {bytesText(policy.data.limits.maxUploadBytes ?? 0)}</>}
+        <h2>원본 미디어</h2>
+        {photos.data && <p className="intro">{photos.data.usage.count}개 · {bytesText(photos.data.usage.bytes)}
+          {policy.data?.limits && <> / 최대 {policy.data.limits.maxFiles}개 · {bytesText(policy.data.limits.maxUploadBytes ?? 0)}</>}
           {policy.data?.administratorExemption && <> · 관리자 일반 한도 면제</>}</p>}
-        <p className="intro">JPG 또는 PNG · 한 장당 32 MiB · 등록한 순서로 표시</p>
-        <label className="button outline project-upload"><ImagePlus size={17} /> 사진 선택
-          <input aria-label="사진 선택" type="file" accept=".jpg,.jpeg,.png,image/jpeg,image/png" multiple
+        <p className="intro">JPG·PNG·HEIC·HEIF·MP4·MOV · 파일당 32 MiB</p>
+        <label className="button outline project-upload"><ImagePlus size={17} /> 원본 선택
+          <input aria-label="원본 선택" type="file" accept=".jpg,.jpeg,.png,.heic,.heif,.mp4,.mov,image/jpeg,image/png,image/heic,image/heif,video/mp4,video/quicktime" multiple
             disabled={uploading || active || jobs.isPending} onChange={(event) => {
               void uploadFiles(Array.from(event.currentTarget.files ?? []))
               event.currentTarget.value = ''
@@ -182,9 +183,9 @@ function ProjectPage({ accountId, id }: { accountId: string; id: string }) {
             disabled={active} onClick={() => void uploadFiles(upload.filter((item) => item.status === '실패').map((item) => item.file))}>실패 항목 다시 시도</button>}
         </details>}
         <Notice>{photos.error && errorMessage(photos.error)}</Notice>
-        {photos.isSuccess && !hasPhotos && <p className="intro">등록된 사진이 없습니다.</p>}
+        {photos.isSuccess && !hasPhotos && <p className="intro">등록된 원본이 없습니다.</p>}
         <ul className="photo-list">{photos.data?.items.map((photo) => <li key={photo.id}><div>
-          <strong>{photo.label}</strong><small>{bytesText(photo.bytes)} · {dateText(photo.expiresAt)}까지</small></div>
+          <strong>{photo.label}</strong><small>{bytesText(photo.bytes)}{photo.durationMs != null && <> · {photo.durationMs / 1000}초</>} · {dateText(photo.expiresAt)}까지</small></div>
           <button className="icon-button" disabled={active || uploading || actions.isPending} aria-label={photo.label + ' 삭제'}
             onClick={() => actions.mutate(() => api.delete(path + '/media/' + photo.id))}><Trash2 size={16} /></button></li>)}</ul>
         <Pager page={photoPage} change={setPhotoPage} more={!!photos.data?.hasMore} />
@@ -192,14 +193,16 @@ function ProjectPage({ accountId, id }: { accountId: string; id: string }) {
       <div className="project-results">
         <section className="panel project-section">
           <h2>MP4 만들기</h2>
-          <form className="video-form" onSubmit={render}>
+          <Link className="button primary editor-link" to={path + '/edit'}>장면 편집</Link>
+          <p className="intro">동영상 원본과 자막·음악은 장면 편집에서 사용합니다.</p>
+          {photos.data && photos.data.usage.videoCount === 0 && <form className="video-form" onSubmit={render}>
             <label className="field">화면 비율<select name="aspect">{Object.entries(aspects).map(([key, label]) =>
               <option key={key} value={key}>{label}</option>)}</select></label>
             {policy.data && <Field label="영상 길이 (초)" type="number" name="seconds" min={1} max={maxDuration}
               defaultValue={Math.min(15, maxDuration)} required />}
             <button className="button primary" disabled={!hasPhotos || uploading || active || actions.isPending || !policy.data}>
               <Film size={17} /> 영상 생성</button>
-          </form>
+          </form>}
           <Notice>{policy.error && errorMessage(policy.error)}</Notice>
         </section>
         <section className="panel project-section">
@@ -207,16 +210,16 @@ function ProjectPage({ accountId, id }: { accountId: string; id: string }) {
           <Notice>{jobs.error && errorMessage(jobs.error)}</Notice>
           {jobs.data?.length === 0 && <p className="intro">아직 영상 생성 요청이 없습니다.</p>}
           <ul className="job-list">{jobs.data?.map((job) => <li key={job.id}>
-            <div><strong>{jobStatus[job.status]}</strong><small>{aspects[job.aspect]} · {job.seconds}초 · {dateText(job.createdAt)}</small></div>
+            <div><strong>{jobStatus[job.status]}</strong><small>{aspects[job.aspect]} · {job.durationMs / 1000}초 · {dateText(job.createdAt)}</small></div>
             {job.status === 'RENDERING' && <p role="status">{job.processedPhotos < job.totalPhotos
-              ? `사진 처리 ${job.processedPhotos}/${job.totalPhotos}` : 'MP4 인코딩 중'}</p>}
+              ? `장면 처리 ${job.processedPhotos}/${job.totalPhotos}` : 'MP4 인코딩 중'}</p>}
             {job.errorCode && <Notice>{failures[job.errorCode] ?? '영상을 생성하지 못했습니다. 사진을 확인한 후 다시 시도해 주세요.'}</Notice>}
             {job.status === 'QUEUED' && <button className="button outline small" disabled={actions.isPending}
               onClick={() => actions.mutate(() => api.post('/jobs/' + job.id + '/cancel'))}>대기 취소</button>}
             {(job.status === 'FAILED' || job.status === 'CANCELLED') && <button className="button outline small"
               disabled={actions.isPending || active || uploading || !hasPhotos} onClick={() =>
                 actions.mutate(() => api.post('/jobs/' + job.id + '/retry'))}>다시 생성</button>}
-            {job.status === 'COMPLETED' && (job.expiresAt ? <VideoResult id={job.id} expires={job.expiresAt}
+            {job.status === 'COMPLETED' && (job.expiresAt ? <VideoResult id={job.id} expires={job.expiresAt} editor={path + '/edit'}
               remove={() => actions.mutate(() => api.delete('/videos/' + job.id))} /> : <p className="intro">보관이 종료된 영상입니다.</p>)}
           </li>)}</ul>
         </section>
@@ -225,7 +228,7 @@ function ProjectPage({ accountId, id }: { accountId: string; id: string }) {
   </main>
 }
 
-function VideoResult({ id, expires, remove }: { id: string; expires: string; remove: () => void }) {
+function VideoResult({ id, expires, editor, remove }: { id: string; expires: string; editor: string; remove: () => void }) {
   const url = '/api/v1/videos/' + id
   const [preview, setPreview] = useState(0)
   const [playerError, setPlayerError] = useState(false)
@@ -243,6 +246,7 @@ function VideoResult({ id, expires, remove }: { id: string; expires: string; rem
     <div className="video-actions">
       <button className="button outline small" disabled={action.isPending} onClick={() => action.mutate('preview')}><Play size={15} /> 미리보기</button>
       <button className="button outline small" disabled={action.isPending} onClick={() => action.mutate('download')}><Download size={15} /> MP4 다운로드</button>
+      <Link className="button outline small" to={editor}>다시 편집</Link>
       <button className="button outline small" onClick={remove}>영상 삭제</button>
     </div>
     <Notice>{action.error && errorMessage(action.error)}</Notice>

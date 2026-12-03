@@ -9,23 +9,22 @@ import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.HexFormat;
-import java.util.Locale;
 import java.util.UUID;
-import javax.imageio.ImageIO;
-import javax.imageio.ImageReader;
-import javax.imageio.stream.FileImageInputStream;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 import studio.moment.common.ApiError;
 
 @Component
 class VideoStorage {
-    record Staged(Path path, long bytes, String digest, String format) {}
+    record Staged(Path path, long bytes, String digest, SourceInspector.Metadata media) {}
 
     private final Path root;
     private final ResourceGuard.Settings settings;
 
-    VideoStorage(ResourceGuard.Settings settings) throws IOException {
+    private final SourceInspector inspector;
+
+    VideoStorage(ResourceGuard.Settings settings, SourceInspector inspector) throws IOException {
+        this.inspector = inspector;
         this.settings = settings;
         root = settings.storage().toAbsolutePath().normalize();
         Files.createDirectories(root.resolve("photos"));
@@ -59,39 +58,12 @@ class VideoStorage {
                     output.write(buffer, 0, count);
                 }
             }
-            if (bytes == 0) throw invalidPhoto();
-            return new Staged(path, bytes, HexFormat.of().formatHex(digest.digest()), inspect(path));
+            if (bytes == 0) throw SourceInspector.invalidSource();
+            return new Staged(path, bytes, HexFormat.of().formatHex(digest.digest()), inspector.inspect(path));
         } catch (RuntimeException | IOException | NoSuchAlgorithmException error) {
             discard(path);
             if (error instanceof ApiError api) throw api;
             throw ResourceGuard.diskFull();
-        }
-    }
-
-    private String inspect(Path path) {
-        try (var input = new FileImageInputStream(path.toFile())) {
-            var readers = ImageIO.getImageReaders(input);
-            if (!readers.hasNext()) throw invalidPhoto();
-            ImageReader reader = readers.next();
-            try {
-                String format = reader.getFormatName().toLowerCase(Locale.ROOT);
-                if (!format.equals("jpeg") && !format.equals("png")) throw invalidPhoto();
-                reader.setInput(input, true, true);
-                int width = reader.getWidth(0);
-                int height = reader.getHeight(0);
-                if (width < 1 || height < 1 || width > 12000 || height > 12000
-                        || (long) width * height > ResourceGuard.MAX_PHOTO_PIXELS) {
-                    throw new ApiError(422, "PHOTO_DIMENSIONS", "사진 해상도는 2,400만 픽셀 이하여야 합니다.");
-                }
-                var parameters = reader.getDefaultReadParam();
-                parameters.setSourceSubsampling(8, 8, 0, 0);
-                reader.read(0, parameters).flush();
-                return format;
-            } finally {
-                reader.dispose();
-            }
-        } catch (IOException | IllegalArgumentException error) {
-            throw invalidPhoto();
         }
     }
 
@@ -113,7 +85,4 @@ class VideoStorage {
         }
     }
 
-    private static ApiError invalidPhoto() {
-        return new ApiError(415, "INVALID_PHOTO", "열 수 있는 JPG 또는 PNG 사진을 선택해 주세요.");
-    }
 }
