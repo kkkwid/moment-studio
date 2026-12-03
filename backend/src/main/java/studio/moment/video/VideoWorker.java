@@ -88,8 +88,11 @@ class VideoWorker {
                     order by m.sequence
                     """, (row, n) -> row.getObject(1, UUID.class), work.id());
             if (photos.size() != work.count()) throw new ApiError(422, "PHOTO_UNAVAILABLE", "원본 사진을 찾을 수 없습니다.");
-            var result = renderer.render(work.id(), work.seconds(), work.aspect(), photos, count ->
-                    jdbc.update("update tb_video_job set processed_photos = ? where id = ?", count, work.id()));
+            var result = renderer.render(work.id(), work.seconds(), work.aspect(), photos, count -> {
+                int active = jdbc.update("update tb_video_job set processed_photos = ? where id = ? and status = 'RENDERING'",
+                        count, work.id());
+                if (active == 0) throw interrupted();
+            });
             finish(work, result, Files.size(result));
         } catch (ApiError error) {
             fail(work.id(), error.body().get("code"));
@@ -110,9 +113,13 @@ class VideoWorker {
             if (!policy.administratorExemption() && bytes > policy.limits().maxStorageBytes() - media.ownerBytes(work.owner())) {
                 throw MediaService.limit("ACCOUNT_STORAGE_LIMIT", "완성 영상을 저장할 공간이 부족합니다.");
             }
+            int active = jdbc.update("""
+                    update tb_video_job set status = 'COMPLETED', finished_at = now()
+                    where id = ? and status = 'RENDERING'
+                    """, work.id());
+            if (active == 0) throw interrupted();
             jdbc.update("insert into tb_video_output(id, bytes, expires_at) values (?, ?, ?)",
                     work.id(), bytes, Timestamp.from(storage.expiry()));
-            jdbc.update("update tb_video_job set status = 'COMPLETED', finished_at = now() where id = ?", work.id());
             Path out = storage.output(work.id());
             storage.move(result, out);
             TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
@@ -122,6 +129,10 @@ class VideoWorker {
                 }
             });
         });
+    }
+
+    private static ApiError interrupted() {
+        return new ApiError(409, "WORKER_RESTARTED", "생성 작업이 이미 중단되었습니다.");
     }
 
     private void fail(UUID id, String reason) {
