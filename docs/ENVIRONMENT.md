@@ -39,3 +39,7 @@ AI, 사용량 제한, 저장소, FFmpeg 제어용 환경변수는 사용 기능�
 ## PHASE 3 편집 환경변수
 
 Docker 이미지는 `libheif-examples`, HEVC 디코더 플러그인 및 `fonts-noto-cjk`를 설치한다. 로컬 통합 테스트에도 `heif-convert`, FFmpeg/FFprobe(libx264 및 drawtext 지원), Noto Sans CJK가 필요하다. 직접 실행할 때는 `HEIF_CONVERT_PATH`, `FFPROBE_PATH`, `CAPTION_FONT_PATH`로 기본 경로를 재정의할 수 있다. 글꼴 기본값은 `/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc`이다.
+
+## PHASE 7 운영 환경
+
+`deploy/production.env.example`을 저장소 밖에 복사한 뒤 `scripts/release.sh`에 파일의 절대 경로를 전달한다. 운영 Compose는 `prod` 프로필, Secure 쿠키 및 동일 출처 API로 기동한다. `MOMENT_DOMAIN`은 인증서를 발급할 호스트명, `MOMENT_RELEASE`는 빌드한 커밋의 전체 SHA다. `MOMENT_TLS_ISSUER=internal` 및 루프백 포트는 격리된 테스트에서만 사용한다. [배포 안내](DEPLOYMENT.md)
