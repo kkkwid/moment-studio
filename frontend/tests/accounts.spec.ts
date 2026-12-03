@@ -124,33 +124,58 @@ test('390px 모바일 화면에서 폼, 비밀번호 표시, 테마 전환', asy
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390)
 })
 
-test('프로젝트에서 JPG와 PNG를 올리고 실제 MP4 미리보기와 다운로드', async ({ page }) => {
+test('파일 선택과 이미지 붙여넣기로 MP4를 만들고 다운로드', async ({ context, page }) => {
   await loginAdministrator(page)
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'])
 
   const title = 'MP4 테스트 ' + randomBytes(5).toString('hex')
   await page.getByRole('link', { name: '프로젝트', exact: true }).click()
   await page.getByLabel('새 프로젝트 이름').fill(title)
   await page.getByRole('button', { name: '프로젝트 만들기' }).click()
-  await expect(page.getByRole('heading', { name: title, exact: true })).toBeVisible()
+  const heading = page.getByRole('heading', { name: title, exact: true })
+  await expect(heading).toBeVisible()
 
-  const pictures = await page.evaluate(() => {
+  const jpg = await page.evaluate(() => {
     const canvas = document.createElement('canvas')
     canvas.width = 160
     canvas.height = 100
     const context = canvas.getContext('2d')!
     context.fillStyle = '#dd4422'
     context.fillRect(0, 0, 160, 100)
-    const jpg = canvas.toDataURL('image/jpeg').split(',')[1]
+    return canvas.toDataURL('image/jpeg').split(',')[1]
+  })
+  const picker = page.getByLabel('원본 선택')
+  await picker.setInputFiles({ name: 'sunset.jpg', mimeType: 'image/jpeg', buffer: Buffer.from(jpg, 'base64') })
+  await expect(page.getByText('sunset.jpg', { exact: true })).toBeVisible()
+
+  const titleInput = page.getByLabel('프로젝트 이름', { exact: true })
+  await titleInput.fill('')
+  await page.evaluate(() => navigator.clipboard.writeText('이름 붙여넣기'))
+  await titleInput.press('ControlOrMeta+V')
+  await expect(titleInput).toHaveValue('이름 붙여넣기')
+
+  await heading.click()
+  await page.evaluate(async () => {
+    const canvas = document.createElement('canvas')
+    canvas.width = 160
+    canvas.height = 100
+    const context = canvas.getContext('2d')!
     context.fillStyle = '#2244dd'
     context.fillRect(0, 0, 160, 100)
-    return [jpg, canvas.toDataURL('image/png').split(',')[1]]
+    const png = await new Promise<Blob>((resolve, reject) => {
+      canvas.toBlob((blob) => blob ? resolve(blob) : reject(new Error('PNG 생성 실패')), 'image/png')
+    })
+    await navigator.clipboard.write([new ClipboardItem({ 'image/png': png })])
   })
-  await page.getByLabel('원본 선택').setInputFiles([
-    { name: 'sunset.jpg', mimeType: 'image/jpeg', buffer: Buffer.from(pictures[0], 'base64') },
-    { name: 'ocean.png', mimeType: 'image/png', buffer: Buffer.from(pictures[1], 'base64') },
-  ])
-  await expect(page.getByText('sunset.jpg', { exact: true })).toBeVisible()
-  await expect(page.getByText('ocean.png', { exact: true })).toBeVisible()
+  await expect(picker).toBeEnabled()
+  const uploaded = page.waitForResponse((response) => new URL(response.url()).pathname.endsWith('/media')
+    && response.request().method() === 'POST')
+  await page.keyboard.press('ControlOrMeta+V')
+  const pasted = await uploaded
+  expect(pasted.status()).toBe(201)
+  const image = await pasted.json() as { label: string; format: string }
+  expect(image.format).toBe('png')
+  await expect(page.getByText(image.label, { exact: true })).toBeVisible()
   await page.getByLabel('화면 비율').selectOption('PORTRAIT')
   await page.getByLabel('영상 길이 (초)').fill('4')
   await page.getByRole('button', { name: '영상 생성' }).click()
