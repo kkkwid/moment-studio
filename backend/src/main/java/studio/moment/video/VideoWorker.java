@@ -99,13 +99,20 @@ class VideoWorker {
                         count, work.id());
                 if (active == 0) throw interrupted();
             };
+            Runnable monitor = () -> {
+                boolean active = Boolean.TRUE.equals(jdbc.queryForObject(
+                        "select exists(select 1 from tb_video_job where id = ? and status = 'RENDERING')",
+                        Boolean.class, work.id()));
+                if (!active) throw interrupted();
+            };
+            monitor.run();
             Path result;
             if (work.snapshot() == null) {
                 if (sources.size() != work.count()) throw new ApiError(422, "PHOTO_UNAVAILABLE", "원본 사진을 찾을 수 없습니다.");
                 var photos = sources.stream().map(source -> new PhotoRenderer.Source(source.id(), source.format())).toList();
-                result = renderer.render(work.id(), work.seconds(), work.aspect(), photos, progress);
+                result = renderer.render(work.id(), work.seconds(), work.aspect(), photos, progress, monitor);
             } else {
-                result = editor.render(work.id(), EditPlan.decode(json, work.snapshot()), sources, progress);
+                result = editor.render(work.id(), EditPlan.decode(json, work.snapshot()), sources, progress, monitor);
             }
             finish(work, result, Files.size(result));
         } catch (ApiError error) {

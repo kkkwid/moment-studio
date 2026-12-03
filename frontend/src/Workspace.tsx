@@ -9,6 +9,7 @@ import { ProjectRoute, ProjectsPage } from './Projects'
 import { EditorRoute } from './Editor'
 import { AccountVideoPolicy, AdminVideoPolicy } from './VideoPolicy'
 import { ShortsProjects, ShortsRoute } from './Shorts'
+import { AdminJobs } from './AdminJobs'
 import { MembersPage } from './MembersPage'
 import { Brand, dateText, Notice, StatusPill, ThemeButton } from './ui'
 
@@ -73,6 +74,7 @@ export function Workspace({ account }: { account: Account }) {
         <Route path="/admin" element={<AdminDashboard accountId={account.id} />} />
         <Route path="/admin/policies/video" element={<AdminVideoPolicy accountId={account.id} />} />
         <Route path="/admin/quotas/:id" element={<AdminVideoPolicy accountId={account.id} />} />
+        <Route path="/admin/video-jobs" element={<AdminJobs accountId={account.id} />} />
         <Route path="/admin/shorts" element={<ShortsProjects accountId={account.id} />} />
         <Route path="/admin/shorts/:id" element={<ShortsRoute accountId={account.id} />} />
         <Route path="/admin/members" element={<MembersPage accountId={account.id} />} />
@@ -94,6 +96,7 @@ function AdminDashboard({ accountId }: { accountId: string }) {
   return <main className="workspace-main">
     <div className="page-heading"><div><p className="eyebrow">MANAGEMENT</p><h1>관리자 대시보드</h1></div>
       <div className="video-actions">
+        <Link className="button outline" to="/admin/video-jobs">영상 작업 관리</Link>
         <Link className="button outline" to="/admin/shorts">Shorts Studio</Link>
         <Link className="button outline" to="/admin/policies/video">영상 이용 정책</Link>
         <Link className="button primary" to="/admin/members">회원 관리 <ArrowRight size={17} /></Link>

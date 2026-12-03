@@ -418,6 +418,46 @@ class AuthenticationTest {
     }
 
     @Test
+    void administratorsCanCancelAndRetryMemberJobsWithoutAccessToTheirVideoFiles() throws Exception {
+        String root = "/admin/video-jobs";
+        String login = newLogin();
+        String owner = approved(login);
+        String bearer = signIn(login, USER_PASSWORD).access();
+        String base = project(bearer, "작업 관리");
+        storedSource(base, photo(0x226699), bearer);
+        expect(request("GET", root, null, bearer, null, false), 403);
+
+        String retried;
+        try (var connection = java.util.Objects.requireNonNull(jdbc.getDataSource()).getConnection()) {
+            connection.setAutoCommit(false);
+            try (var statement = connection.createStatement()) {
+                statement.execute("select pg_advisory_xact_lock(73610431)");
+            }
+            var job = body(expect(request("POST", base + "/render", Map.of("seconds", 2, "aspect", "PORTRAIT"),
+                    bearer, null, false), 202));
+            String id = job.path("id").asText();
+            var listing = body(expect(request("GET", root + "?owner=" + owner + "&kind=PROJECT&status=QUEUED",
+                    null, admin.access(), null, false), 200)).path("items");
+            assertThat(listing.size()).isEqualTo(1);
+            assertThat(listing.get(0).path("loginId").asText()).isEqualTo(login);
+            assertThat(listing.get(0).path("job").path("id").asText()).isEqualTo(id);
+            expect(request("POST", root + "/" + id + "/cancel", null, bearer, null, false), 403);
+            expect(request("POST", root + "/" + id + "/cancel", null, admin.access(), null, false), 204);
+            expect(request("POST", root + "/" + id + "/cancel", null, admin.access(), null, false), 409);
+            var cancelled = body(expect(request("GET", "/jobs/" + id, null, bearer, null, false), 200));
+            assertThat(cancelled.path("status").asText()).isEqualTo("CANCELLED");
+            var retry = body(expect(request("POST", root + "/" + id + "/retry", null, admin.access(), null, false), 202));
+            retried = retry.path("id").asText();
+            assertThat(retried).isNotEqualTo(id);
+            assertThat(jdbc.queryForList("select action from tb_audit_log where user_id = ? and action like 'VIDEO_JOB_%' order by log_id",
+                    String.class, UUID.fromString(owner))).containsExactly("VIDEO_JOB_CANCELLED", "VIDEO_JOB_RETRIED");
+            connection.rollback();
+        }
+        awaitJob(retried, bearer);
+        expect(request("POST", "/videos/" + retried + "/ticket", null, admin.access(), null, false), 404);
+    }
+
+    @Test
     void rendersMultipleVerticalShortsAndDownloadsAnAuthorizedZip() throws Exception {
         String root = "/admin/shorts/projects";
         String projectId = body(expect(request("POST", root, Map.of("title", "숏폼 두 개", "rightsConfirmed", true),

@@ -30,7 +30,7 @@ class VideoJobs {
     record Usage(long storageBytes, long dailyRenders, long monthlyRenders) {}
 
     private static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
-    private static final RowMapper<Job> JOB = (r, n) -> new Job(r.getObject("id", UUID.class),
+    static final RowMapper<Job> JOB = (r, n) -> new Job(r.getObject("id", UUID.class),
             r.getObject("project_id", UUID.class), r.getString("status"), r.getInt("seconds"),
             r.getObject("duration_ms") == null ? r.getInt("seconds") * 1000 : r.getInt("duration_ms"), Aspect.valueOf(r.getString("aspect")),
             time(r.getTimestamp("created_at")), time(r.getTimestamp("started_at")), time(r.getTimestamp("finished_at")),
