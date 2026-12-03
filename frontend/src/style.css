@@ -114,7 +114,7 @@ input[type="checkbox"] { accent-color: var(--accent); width: 17px; height: 17px;
 .link-cards, .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr)); gap: 15px; margin-top: 21px; }
 .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 15px; }
 .link-card { padding: 20px; display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 14px; }
-.link-card:hover { border-color: var(--accent-text); }
+.link-card:hover, .stat:hover { border-color: var(--accent-text); }
 .link-card h2 { font-size: 16px; font-weight: 690; }
 .link-card p, .stat p { color: var(--muted); font-size: 13px; margin-top: 4px; }
 .link-card svg, .stat svg { color: var(--accent-text); }

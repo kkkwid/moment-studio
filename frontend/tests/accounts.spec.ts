@@ -53,7 +53,12 @@ test('가입 → 승인 대기 → 관리자 승인 → 로그인과 즉시 정�
     }
 
     await admin.getByRole('link', { name: '관리자', exact: true }).click()
-    await admin.getByRole('link', { name: '회원 관리', exact: true }).click()
+    await admin.getByRole('link', { name: /^승인 대기/ }).click()
+    await expect(admin).toHaveURL(/\/admin\/members\?status=PENDING$/)
+    await expect(admin.getByLabel('회원 상태')).toHaveValue('PENDING')
+    await admin.reload()
+    await expect(admin.getByLabel('회원 상태')).toHaveValue('PENDING')
+    await expect(admin.getByRole('button', { name: member + ' 관리' })).toBeVisible()
     await admin.getByRole('textbox', { name: '회원 검색' }).fill(member)
     await admin.getByRole('button', { name: '검색', exact: true }).click()
     await admin.getByRole('button', { name: member + ' 관리' }).click()
@@ -80,6 +85,24 @@ test('가입 → 승인 대기 → 관리자 승인 → 로그인과 즉시 정�
     await expect(page.getByRole('alert')).toHaveText('이용이 정지된 계정입니다.')
 
     await admin.getByRole('button', { name: '닫기' }).click()
+    await admin.getByRole('link', { name: '대시보드', exact: true }).click()
+    await admin.getByRole('link', { name: /^승인 완료/ }).click()
+    await expect(admin.getByLabel('회원 상태')).toHaveValue('APPROVED')
+    await expect(admin.getByRole('button', { name: adminLogin + ' 관리' })).toBeVisible()
+    await expect(admin.getByRole('button', { name: member + ' 관리' })).toHaveCount(0)
+
+    await admin.getByRole('link', { name: '대시보드', exact: true }).click()
+    await admin.getByRole('link', { name: /^이용 정지/ }).click()
+    await expect(admin.getByLabel('회원 상태')).toHaveValue('SUSPENDED')
+    await expect(admin.getByRole('button', { name: member + ' 관리' })).toBeVisible()
+    await expect(admin.getByRole('button', { name: adminLogin + ' 관리' })).toHaveCount(0)
+
+    await admin.getByRole('link', { name: '대시보드', exact: true }).click()
+    await admin.getByRole('link', { name: /^전체 회원/ }).click()
+    await expect(admin).toHaveURL(/\/admin\/members$/)
+    await expect(admin.getByLabel('회원 상태')).toHaveValue('')
+    await expect(admin.getByRole('button', { name: member + ' 관리' })).toBeVisible()
+    await expect(admin.getByRole('button', { name: adminLogin + ' 관리' })).toBeVisible()
     await admin.getByRole('button', { name: '로그아웃' }).click()
     await expect(admin.getByRole('heading', { name: '로그인', exact: true })).toBeVisible()
   } finally {

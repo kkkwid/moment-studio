@@ -2,7 +2,7 @@ import { ArrowLeft, ChevronLeft, ChevronRight, Search, X } from 'lucide-react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { api, errorMessage } from './api'
 import type { Account, Role, Status } from './api'
 import { dateText, Notice, StatusPill, statusText } from './ui'
@@ -15,8 +15,15 @@ const transitions: Record<Status, Status[]> = {
 }
 
 export function MembersPage({ accountId }: { accountId: string }) {
+  const [params] = useSearchParams()
+  const requestedStatus = params.get('status') ?? ''
+  const status = Object.keys(statusText).includes(requestedStatus) ? requestedStatus : ''
+  return <MemberList key={status} accountId={accountId} initialStatus={status} />
+}
+
+function MemberList({ accountId, initialStatus }: { accountId: string; initialStatus: string }) {
   const [page, setPage] = useState(0)
-  const [filters, setFilters] = useState({ search: '', status: '', role: '', from: '', through: '' })
+  const [filters, setFilters] = useState({ search: '', status: initialStatus, role: '', from: '', through: '' })
   const [selected, setSelected] = useState<Account | null>(null)
   const list = useQuery({
     queryKey: ['members', accountId, filters, page],
@@ -40,7 +47,7 @@ export function MembersPage({ accountId }: { accountId: string }) {
     <section className="panel members">
       <form className="filters" onSubmit={applyFilters}>
         <label className="search-field"><span className="sr-only">회원 검색</span><Search size={18} /><input name="search" placeholder="이름, 아이디, 이메일 검색" maxLength={100} /></label>
-        <label><span className="sr-only">회원 상태</span><select name="status"><option value="">전체 상태</option>
+        <label><span className="sr-only">회원 상태</span><select name="status" defaultValue={initialStatus}><option value="">전체 상태</option>
           {Object.entries(statusText).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></label>
         <label><span className="sr-only">회원 역할</span><select name="role"><option value="">전체 역할</option><option value="ROLE_USER">기본 회원 권한</option><option value="ROLE_ADMIN">관리자</option></select></label>
         <label className="date-filter">가입 시작일<input name="from" type="date" /></label>
