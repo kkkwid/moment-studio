@@ -58,14 +58,21 @@ class AiEditSuggestions {
     public Suggestion validate(UUID owner, UUID project, String document) {
         projects.get(owner, project);
         var suggestion = decode(document);
-        var sources = edits.sources(project);
+        return validate(suggestion, edits.sources(project), maximumSeconds(owner));
+    }
+
+    int maximumSeconds(UUID owner) {
+        var policy = quotas.policy(owner);
+        return policy.administratorExemption() ? ResourceGuard.MAX_RENDER_SECONDS
+                : Math.min(ResourceGuard.MAX_RENDER_SECONDS, policy.limits().maxDurationSeconds());
+    }
+
+    static Suggestion validate(Suggestion suggestion, List<EditPlan.Source> sources, int maximumSeconds) {
         suggestion.plan().validateSources(sources);
         if (suggestion.durationMs() != suggestion.plan().durationMs()) {
             throw reject("추천 길이와 장면 길이의 합이 다릅니다.");
         }
-        var policy = quotas.policy(owner);
-        if (!policy.administratorExemption()
-                && suggestion.durationMs() > policy.limits().maxDurationSeconds() * 1000L) {
+        if (suggestion.durationMs() > maximumSeconds * 1000L) {
             throw new ApiError(422, "VIDEO_DURATION_LIMIT", "영상 길이 한도를 초과했습니다.");
         }
         validateSelection(suggestion, sources);
