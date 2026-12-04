@@ -6,6 +6,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom'
 import { api, errorMessage } from './api'
 import { Notice } from './ui'
 import { useVideoPolicy } from './VideoPolicy'
+import { EditSuggestion } from './EditSuggestion'
 
 const ratios = { LANDSCAPE: '가로 16:9', PORTRAIT: '세로 9:16', SQUARE: '정사각형 1:1', SOCIAL: '세로 4:5' } as const
 const qualities = { HD: 'HD 720p', FHD: 'FHD 1080p' } as const
@@ -14,12 +15,12 @@ const tracks = { NONE: '없음', AMBIENT: '잔잔한 앰비언트', PULSE: '경�
 const tones = { ORIGINAL: '원본 색감', WARM: '따뜻하게', COOL: '차갑게', MONO: '흑백' } as const
 const motions = { STILL: '고정', ZOOM_IN: '확대', ZOOM_OUT: '축소', PAN: '가로 이동' } as const
 const transitions = { CUT: '바로 전환', FADE: '검정 페이드' } as const
-type Source = { id: string; label: string; format: string; durationMs: number | null; audio: boolean }
+export type Source = { id: string; label: string; format: string; durationMs: number | null; audio: boolean }
 type Scene = {
   sourceId: string; start: number; length: number; caption: string
   tone: keyof typeof tones; motion: keyof typeof motions; transition: keyof typeof transitions
 }
-type Plan = {
+export type Plan = {
   aspect: keyof typeof ratios; quality: keyof typeof qualities; fit: keyof typeof fills; music: keyof typeof tracks
   musicVolume: number; originalVolume: number; scenes: Scene[]
 }
@@ -116,7 +117,15 @@ function EditorForm({ accountId, id, initial }: { accountId: string; id: string;
     }))
     save.reset()
   }
-  return <form onSubmit={submit} className="editor-layout">
+  return <>
+    <EditSuggestion path={path} plan={plan} sources={sources} max={max} disabled={save.isPending || !policy.isSuccess}
+      apply={(suggestion) => {
+        setPlan(suggestion)
+        setTemplate('')
+        setScenePage(0)
+        save.reset()
+      }} />
+    <form onSubmit={submit} className="editor-layout">
     <fieldset className="panel project-section editor-options" disabled={save.isPending}>
       <legend>출력 및 스타일</legend>
       <Select label="스타일 템플릿" value={template} options={{ '': '직접 설정', TRAVEL: '차분한 여행', HIGHLIGHTS: '빠른 하이라이트', MONO: '흑백 기록' }} change={apply} />
@@ -168,7 +177,8 @@ function EditorForm({ accountId, id, initial }: { accountId: string; id: string;
           <Film size={16} /> 편집한 영상 생성</button>
       </div>
     </fieldset>
-  </form>
+    </form>
+  </>
 }
 
 function SceneEditor({ scene, index, all, count, update, move, remove, replace }: {
