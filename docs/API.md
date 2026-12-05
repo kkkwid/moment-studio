@@ -43,7 +43,7 @@
 | GET | /projects/{id}/media?page=0 | 200 `{items,hasMore,usage:{count,bytes,videoCount}}`, 50장 단위 |
 | POST | /projects/{id}/media?name=photo.jpg | `application/octet-stream` 본문 한 장 → 201 사진 |
 | DELETE | /projects/{id}/media/{photoId} | 204 |
-| POST | /projects/{id}/render | `{seconds,aspect}` → 202 작업 객체 |
+| POST | /projects/{id}/render | `{aspect}` → 202 작업 객체. 원본을 기준으로 길이를 자동 산정한다. |
 | GET | /projects/{id}/jobs | 200 최근 30개 작업 |
 | GET | /jobs/{id} | 200 작업 객체 |
 | POST | /jobs/{id}/cancel | 204 대기 취소 |
@@ -110,4 +110,6 @@
 
 ## PHASE 4 템플릿 편집 제안
 
-`POST /api/v1/projects/{id}/edit-plan/suggest-template`에 `style`(TRAVEL, HIGHLIGHTS 또는 MONO), `selection`(INCLUDE_ALL 또는 CURATED), `aspect`, `quality` 및 선택 항목 `seconds`를 보낸다. 응답은 편집 제안 검증 API와 같은 DTO를 사용한다. 현재 계정의 길이 한도와 원본 재생 범위를 적용하며 저장 및 렌더링은 기존 편집 API를 사용한다.
+`POST /api/v1/projects/{id}/edit-plan/suggest-template`에 `style`(TRAVEL, HIGHLIGHTS 또는 MONO), `selection`(INCLUDE_ALL 또는 CURATED), `aspect`, `quality`를 보낸다. 응답은 편집 제안 검증 API와 같은 DTO를 사용한다. 현재 계정의 길이 한도와 원본 재생 범위를 적용하며 저장 및 렌더링은 기존 편집 API를 사용한다.
+
+`POST /api/v1/projects/{id}/edit-plan/suggest-ai`는 위 요청에 `instruction`(최대 500자) 및 `consent: true`를 추가한다. 응답은 `origin`, `reason`, `suggestion`을 포함한다. 응답의 `origin`은 OPENAI 또는 TEMPLATE이다.

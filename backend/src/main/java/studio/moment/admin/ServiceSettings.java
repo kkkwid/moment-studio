@@ -16,7 +16,8 @@ public class ServiceSettings {
                     @Min(1) @Max(168) Integer retentionHours,
                     @NotNull @Min(0) @Max(10_000_000) Long monthlyAiBudgetKrw,
                     @NotNull @Size(max = 500) String notice) {}
-    record View(Settings settings, int defaultRetentionHours) {}
+    record AiUsage(long requests, long reservedKrw, long inputTokens, long outputTokens) {}
+    record View(Settings settings, int defaultRetentionHours, AiUsage monthlyAiUsage) {}
     public record Availability(boolean registrationOpen, boolean videoPaused, String notice) {}
 
     private final JdbcTemplate jdbc;
@@ -31,10 +32,17 @@ public class ServiceSettings {
     }
 
     View view() {
-        return new View(jdbc.queryForObject("select * from tb_service_settings where id", (row, index) ->
+        var settings = jdbc.queryForObject("select * from tb_service_settings where id", (row, index) ->
                 new Settings(row.getBoolean("registration_open"), row.getBoolean("video_paused"),
                         row.getObject("retention_hours", Integer.class), row.getLong("monthly_ai_budget_krw"),
-                        row.getString("notice"))), defaultRetentionHours);
+                        row.getString("notice")));
+        var usage = jdbc.queryForObject("""
+                select count(*), coalesce(sum(reserved_krw), 0),
+                       coalesce(sum(input_tokens), 0), coalesce(sum(output_tokens), 0)
+                from tb_ai_edit_reservation
+                where period = date_trunc('month', now() at time zone 'Asia/Seoul')::date
+                """, (row, index) -> new AiUsage(row.getLong(1), row.getLong(2), row.getLong(3), row.getLong(4)));
+        return new View(settings, defaultRetentionHours, usage);
     }
 
     @Transactional

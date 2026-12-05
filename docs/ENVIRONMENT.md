@@ -43,3 +43,9 @@ Docker 이미지는 `libheif-examples`, HEVC 디코더 플러그인 및 `fonts-n
 ## PHASE 7 운영 환경
 
 `deploy/production.env.example`을 저장소 밖에 복사한 뒤 `scripts/release.sh`에 파일의 절대 경로를 전달한다. 운영 Compose는 `prod` 프로필, Secure 쿠키 및 동일 출처 API로 기동한다. `MOMENT_DOMAIN`은 인증서를 발급할 호스트명, `MOMENT_RELEASE`는 빌드한 커밋의 전체 SHA다. `MOMENT_TLS_ISSUER=internal` 및 루프백 포트는 격리된 테스트에서만 사용한다. [배포 안내](DEPLOYMENT.md)
+
+## 개발 환경에서 OpenAI 편집 제안 사용
+
+`OPENAI_API_KEY`는 백엔드에만 설정한다. `OPENAI_REQUEST_RESERVE_KRW`에 요청당 최악의 경우를 고려한 예약액을 양의 원 단위로 입력하고, 관리자 서비스 설정에서 월 AI 예산을 입력한다. 키, 예약액 또는 월 예산이 없으면 자동 편집 화면은 템플릿 결과를 제공한다.
+
+텍스트 편집 요청과 파일의 종류·시간·식별 정보로 제안을 만든다. 월 예산은 요청당 예약액을 누적해 적용하며, 실패한 요청도 비용이 발생할 수 있어 예약을 유지한다. 토큰 사용량은 공급자가 응답한 경우에 기록한다. 예약액과 토큰 수는 공급자의 실제 청구 금액과 다를 수 있다. [개발 현황](TASKS.md)

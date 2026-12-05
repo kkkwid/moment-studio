@@ -15,22 +15,26 @@ import studio.moment.config.SecuritySettings;
 @RestController
 @RequestMapping("/api/v1")
 class VideoController {
+    record RenderRequest(@jakarta.validation.constraints.NotNull VideoJobs.Aspect aspect) {}
+
     private static final String TICKET = "moment_video";
     private final VideoJobs jobs;
     private final VideoFiles videos;
     private final EditPlans plans;
     private final AiEditSuggestions aiSuggestions;
     private final TemplateEditSuggestions templates;
+    private final OpenAiEditSuggestions openAi;
     private final SecuritySettings settings;
 
     VideoController(VideoJobs jobs, VideoFiles videos, SecuritySettings settings, EditPlans plans,
-                    AiEditSuggestions aiSuggestions, TemplateEditSuggestions templates) {
+                    AiEditSuggestions aiSuggestions, TemplateEditSuggestions templates, OpenAiEditSuggestions openAi) {
         this.jobs = jobs;
         this.videos = videos;
         this.settings = settings;
         this.plans = plans;
         this.aiSuggestions = aiSuggestions;
         this.templates = templates;
+        this.openAi = openAi;
     }
 
     @GetMapping("/projects/{id}/jobs")
@@ -40,8 +44,8 @@ class VideoController {
 
     @PostMapping("/projects/{id}/render")
     @ResponseStatus(HttpStatus.ACCEPTED)
-    VideoJobs.Job render(@AuthenticationPrincipal Jwt token, @PathVariable UUID id, @Valid @RequestBody VideoJobs.Request input) {
-        return jobs.enqueue(ProjectController.owner(token), id, input);
+    VideoJobs.Job render(@AuthenticationPrincipal Jwt token, @PathVariable UUID id, @Valid @RequestBody RenderRequest input) {
+        return jobs.enqueue(ProjectController.owner(token), id, input.aspect());
     }
 
     @GetMapping("/jobs/{id}")
@@ -81,6 +85,12 @@ class VideoController {
     AiEditSuggestions.Suggestion suggestTemplate(@AuthenticationPrincipal Jwt token, @PathVariable UUID id,
             @Valid @RequestBody TemplateEditSuggestions.Request input) {
         return templates.suggest(ProjectController.owner(token), id, input);
+    }
+
+    @PostMapping("/projects/{id}/edit-plan/suggest-ai")
+    OpenAiEditSuggestions.Response suggestAi(@AuthenticationPrincipal Jwt token, @PathVariable UUID id,
+            @Valid @RequestBody OpenAiEditSuggestions.Request input) {
+        return openAi.suggest(ProjectController.owner(token), id, input);
     }
 
     @PostMapping("/projects/{id}/render-edit")

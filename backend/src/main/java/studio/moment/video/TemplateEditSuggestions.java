@@ -1,7 +1,5 @@
 package studio.moment.video;
 
-import jakarta.validation.constraints.Max;
-import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -34,7 +32,6 @@ class TemplateEditSuggestions {
     }
 
     record Request(@NotNull Style style, @NotNull AiEditSuggestions.Selection selection,
-                   @Min(1) @Max(ResourceGuard.MAX_RENDER_SECONDS) Integer seconds,
                    @NotNull VideoJobs.Aspect aspect, @NotNull EditPlan.Quality quality) {}
 
     private final ProjectService projects;
@@ -53,34 +50,16 @@ class TemplateEditSuggestions {
         var sources = edits.sources(project);
         if (sources.isEmpty()) throw ApiError.invalid("사진이나 동영상을 한 개 이상 등록해 주세요.");
         int maximum = validation.maximumSeconds(owner);
-        if (input.seconds() != null && input.seconds() > maximum) {
-            throw new ApiError(422, "VIDEO_DURATION_LIMIT", "영상 길이 한도를 초과했습니다.");
-        }
-
-        int defaultUnits = sources.stream().mapToInt(source -> Math.min(capacity(source), source.durationMs() == null ? 30 : 50)).sum();
-        int target = input.seconds() == null ? Math.min(defaultUnits, maximum * 10) : input.seconds() * 10;
+        int target = Math.min(sources.stream().mapToInt(AutomaticDuration::preferred).sum(), maximum * 10);
         int count = input.selection() == AiEditSuggestions.Selection.INCLUDE_ALL
                 ? sources.size() : Math.min(sources.size(), Math.max(1, target / 10));
-        if (count > target) throw ApiError.invalid("모든 원본을 넣으려면 목표 길이를 늘리거나 구간 고르기를 선택해 주세요.");
 
         var selected = new ArrayList<EditPlan.Source>(count);
         for (int i = 0; i < count; i++) {
             int index = count == 1 ? sources.size() / 2 : i * (sources.size() - 1) / (count - 1);
             selected.add(sources.get(index));
         }
-        int[] lengths = new int[count];
-        java.util.Arrays.fill(lengths, 1);
-        int remaining = target - count;
-        while (remaining > 0) {
-            int before = remaining;
-            for (int i = 0; i < count && remaining > 0; i++) {
-                if (lengths[i] < capacity(selected.get(i))) {
-                    lengths[i]++;
-                    remaining--;
-                }
-            }
-            if (remaining == before) break;
-        }
+        int[] lengths = AutomaticDuration.distribute(selected, target);
 
         var style = input.style();
         var scenes = new ArrayList<EditPlan.Scene>(count);
@@ -95,14 +74,11 @@ class TemplateEditSuggestions {
                 .map(source -> new AiEditSuggestions.Omission(source.id(), "목표 길이에 맞춰 원본 목록에서 구간을 균등하게 골랐습니다."))
                 .toList();
         var plan = new EditPlan(input.aspect(), input.quality(), style.fit, style.music, 25, 100, scenes);
-        String reason = remaining > 0 ? "원본 동영상 재생 범위까지 사용했습니다."
+        String reason = plan.durationMs() < target * 100 ? "원본 동영상 재생 범위까지 사용했습니다."
                 : "영상 길이 한도와 원본 재생 범위에 맞춰 장면을 배치했습니다.";
         var suggestion = new AiEditSuggestions.Suggestion(style.title, style.title, plan.durationMs(), reason,
                 input.selection(), omissions, List.of(), plan);
         return AiEditSuggestions.validate(suggestion, sources, maximum);
     }
 
-    private static int capacity(EditPlan.Source source) {
-        return source.durationMs() == null ? ResourceGuard.MAX_RENDER_SECONDS * 10 : source.durationMs() / 100;
-    }
 }
