@@ -74,7 +74,10 @@
 
 `POST /projects/{id}/edit-plan/validate-suggestion`은 소유자가 보낸 AI 응답 JSON을 [편집 제안 스키마](../backend/src/main/resources/ai/edit-suggestion.schema.json)에 맞는 DTO와 현재 프로젝트 정책으로 검증한다. 응답은 200과 검증된 제안이며 DB 저장, 렌더 접수, 외부 API 요청 없이 동작한다. 원본 소유권, 장면 길이의 합, 회원별 최대 길이, 선택·제외 원본 및 그룹의 순서를 확인한다. 그룹의 장면 번호는 1부터 시작한다. 스키마 오류는 400, 본문이 896 KiB를 넘으면 413, 편집 내용이 프로젝트 조건과 일치하지 않으면 422를 반환한다.
 
-제안의 `plan`은 기존 편집본과 같은 형식이다. 모든 원본을 포함하는 `INCLUDE_ALL`은 제외 배열이 비어 있어야 한다. `CURATED`에서는 사용하지 않은 원본의 ID와 각각의 이유를 포함한다. 외부 모델 호출과 편집 화면 적용은 후속 작업이다.
+제안의 `plan`은 기존 편집본과 같은 형식이다. 모든 원본을 포함하는 `INCLUDE_ALL`은 제외 배열이 비어 있어야 한다. `CURATED`에서는 사용하지 않은 원본의 ID와 각각의 이유를 포함한다.
+
+- `POST /projects/{id}/edit-plan/suggest-ai`는 `{style,selection,aspect,quality,instruction,consent}`를 받는다. `consent: true`가 필요하다. 선택 필드 `includeFrames: true`를 보내면 `frameConsent: true`도 필요하다. 전송에는 원본 20개 이하의 식별 정보와 최대 8장의 축소 JPEG가 포함된다. 동영상에서는 중간 시점의 프레임을 사용한다.
+- 응답은 `{origin,reason,suggestion,analyzedFrames}`다. AI 설정·예산·전송·검증 상태에 따라 템플릿으로 대체할 수 있다. 프레임 분석의 `CURATED` 모드는 자동 산정한 길이 안에서 원본을 선별해 더 짧은 제안을 반환할 수 있다. 제안은 장면 편집에서 확인한 뒤 적용하고 저장한다.
 
 ## PHASE 5 관리자 Shorts Studio
 
