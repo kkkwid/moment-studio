@@ -598,6 +598,41 @@ class AuthenticationTest {
     }
 
     @Test
+    void templateSuggestionUsesProjectSourcesAndAppliesTheMemberDurationLimit() throws Exception {
+        String login = newLogin();
+        String owner = approved(login);
+        String token = signIn(login, USER_PASSWORD).access();
+        expect(request("PUT", "/admin/users/" + owner + "/quota", Map.of("maxDurationSeconds", 2),
+                admin.access(), null, false), 200);
+        String base = project(token, "템플릿 제안");
+        var input = new java.util.HashMap<String, Object>(Map.of("style", "TRAVEL", "selection", "INCLUDE_ALL",
+                "quality", "FHD", "aspect", "PORTRAIT"));
+        String endpoint = base + "/edit-plan/suggest-template";
+        expect(request("POST", endpoint, input, token, null, false), 400);
+
+        String first = storedSource(base, photo(0x226699), token);
+        String second = storedSource(base, photo(0x116677), token);
+        String third = storedSource(base, photo(0x669944), token);
+        expect(request("POST", endpoint, input, admin.access(), null, false), 404);
+        var suggested = body(expect(request("POST", endpoint, input, token, null, false), 200));
+        assertThat(suggested.path("durationMs").asInt()).isEqualTo(2000);
+        assertThat(suggested.path("plan").path("scenes").size()).isEqualTo(3);
+        assertThat(suggested.path("plan").path("scenes").get(0).path("sourceId").asText()).isEqualTo(first);
+        assertThat(suggested.path("plan").path("scenes").get(2).path("sourceId").asText()).isEqualTo(third);
+        assertThat(suggested.path("plan").path("quality").asText()).isEqualTo("FHD");
+
+        input.put("seconds", 3);
+        expect(request("POST", endpoint, input, token, null, false), 422);
+        input.put("seconds", 1);
+        input.put("selection", "CURATED");
+        var curated = body(expect(request("POST", endpoint, input, token, null, false), 200));
+        assertThat(curated.path("plan").path("scenes").get(0).path("sourceId").asText()).isEqualTo(second);
+        assertThat(curated.path("omissions").size()).isEqualTo(2);
+        var editor = body(expect(request("GET", base + "/edit-plan", null, token, null, false), 200));
+        assertThat(editor.path("plan").isNull()).isTrue();
+    }
+
+    @Test
     void validatesStructuredAiSuggestionsWithoutSavingOrRendering() throws Exception {
         String login = newLogin();
         String memberId = approved(login);

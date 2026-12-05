@@ -107,3 +107,7 @@
 | POST `/users/me/withdraw` | `currentPassword` 확인 후 모든 세션을 폐기하고, 프로젝트 파일을 자동 정리 대상으로 지정한다. 활성 관리자가 한 명이면 해당 계정은 탈퇴할 수 없다. |
 
 영상 작업 관리 API는 작업 상태와 소유자 식별자를 반환한다. 영상 파일은 기존 소유권과 세션 규칙을 적용한다.
+
+## PHASE 4 템플릿 편집 제안
+
+`POST /api/v1/projects/{id}/edit-plan/suggest-template`에 `style`(TRAVEL, HIGHLIGHTS 또는 MONO), `selection`(INCLUDE_ALL 또는 CURATED), `aspect`, `quality` 및 선택 항목 `seconds`를 보낸다. 응답은 편집 제안 검증 API와 같은 DTO를 사용한다. 현재 계정의 길이 한도와 원본 재생 범위를 적용하며 저장 및 렌더링은 기존 편집 API를 사용한다.

@@ -20,15 +20,17 @@ class VideoController {
     private final VideoFiles videos;
     private final EditPlans plans;
     private final AiEditSuggestions aiSuggestions;
+    private final TemplateEditSuggestions templates;
     private final SecuritySettings settings;
 
     VideoController(VideoJobs jobs, VideoFiles videos, SecuritySettings settings, EditPlans plans,
-                    AiEditSuggestions aiSuggestions) {
+                    AiEditSuggestions aiSuggestions, TemplateEditSuggestions templates) {
         this.jobs = jobs;
         this.videos = videos;
         this.settings = settings;
         this.plans = plans;
         this.aiSuggestions = aiSuggestions;
+        this.templates = templates;
     }
 
     @GetMapping("/projects/{id}/jobs")
@@ -73,6 +75,12 @@ class VideoController {
     AiEditSuggestions.Suggestion validateSuggestion(@AuthenticationPrincipal Jwt token, @PathVariable UUID id,
                                                      @RequestBody String document) {
         return aiSuggestions.validate(ProjectController.owner(token), id, document);
+    }
+
+    @PostMapping("/projects/{id}/edit-plan/suggest-template")
+    AiEditSuggestions.Suggestion suggestTemplate(@AuthenticationPrincipal Jwt token, @PathVariable UUID id,
+            @Valid @RequestBody TemplateEditSuggestions.Request input) {
+        return templates.suggest(ProjectController.owner(token), id, input);
     }
 
     @PostMapping("/projects/{id}/render-edit")

@@ -330,3 +330,35 @@ test('관리자가 영상 작업을 조회하고 서비스 공지와 감사 기�
   await page.getByRole('button', { name: '서비스 설정 저장' }).click()
   await expect(page.getByText('서비스 설정을 저장했습니다.')).toBeVisible()
 })
+
+test('템플릿 제안을 미리 확인한 뒤 타임라인에 적용하고 저장', async ({ page }) => {
+  await loginAdministrator(page)
+  const title = '템플릿 ' + randomBytes(5).toString('hex')
+  await page.getByRole('link', { name: '프로젝트', exact: true }).click()
+  await page.getByLabel('새 프로젝트 이름').fill(title)
+  await page.getByRole('button', { name: '프로젝트 만들기' }).click()
+  await expect(page.getByRole('heading', { name: title, exact: true })).toBeVisible()
+  const png = await page.evaluate(() => {
+    const canvas = document.createElement('canvas')
+    canvas.width = 160
+    canvas.height = 100
+    return canvas.toDataURL('image/png').split(',')[1]
+  })
+  await page.getByLabel('원본 선택').setInputFiles({ name: 'template.png', mimeType: 'image/png', buffer: Buffer.from(png, 'base64') })
+  await expect(page.getByText('template.png', { exact: true })).toBeVisible()
+  await page.getByRole('link', { name: '장면 편집', exact: true }).click()
+  await page.getByLabel('목표 길이 (초)').fill('4')
+  await page.getByRole('button', { name: '편집 제안 만들기' }).click()
+  await expect(page.getByRole('heading', { name: '차분한 여행 · 1장면 · 4초' })).toBeVisible()
+  await expect(page.getByRole('button', { name: '편집 저장' })).toBeDisabled()
+
+  await page.getByRole('button', { name: '타임라인에 적용' }).click()
+  await expect(page.getByLabel('장면 길이 (초)')).toHaveValue('4')
+  await expect(page.getByRole('region', { name: '편집 제안' })).toHaveCount(0)
+  await page.getByRole('button', { name: '편집 저장' }).click()
+  await expect(page.getByText('편집 내용을 저장했습니다.')).toBeVisible()
+  await page.reload()
+  await expect(page.getByLabel('장면 길이 (초)')).toHaveValue('4')
+  await page.getByRole('button', { name: '편집한 영상 생성' }).click()
+  await expect(page.getByText('생성 완료', { exact: true })).toBeVisible({ timeout: 30_000 })
+})
