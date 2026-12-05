@@ -10,7 +10,10 @@ import { dateText, Field, Notice } from './ui'
 type Settings = {
   registrationOpen: boolean; videoPaused: boolean; retentionHours: number | null; monthlyAiBudgetKrw: number; notice: string
 }
-type View = { settings: Settings; defaultRetentionHours: number }
+type View = {
+  settings: Settings; defaultRetentionHours: number
+  monthlyAiUsage: { requests: number; reservedKrw: number; inputTokens: number; outputTokens: number }
+}
 type Availability = Pick<Settings, 'registrationOpen' | 'videoPaused' | 'notice'>
 const statusKey = ['service-status']
 const endpoint = '/admin/service-settings'
@@ -69,7 +72,8 @@ export function ServiceSettingsPage({ accountId }: { accountId: string }) {
         placeholder={'기본 ' + view.defaultRetentionHours + '시간'} defaultValue={view.settings.retentionHours ?? ''} />
       <Field label="월 AI 예산 (원)" type="number" name="budget" min={0} max={10_000_000} step={1} required
         defaultValue={view.settings.monthlyAiBudgetKrw} />
-      <p className="intro">AI API 호출과 비용 집계는 연동 대기 중입니다.</p>
+      <p className="intro">이번 달 AI 요청 {view.monthlyAiUsage.requests.toLocaleString('ko-KR')}건 · 예산 예약 {view.monthlyAiUsage.reservedKrw.toLocaleString('ko-KR')}원
+        <br />확인된 토큰 사용량 · 입력 {view.monthlyAiUsage.inputTokens.toLocaleString('ko-KR')} · 출력 {view.monthlyAiUsage.outputTokens.toLocaleString('ko-KR')}</p>
       <label className="field"><span>서비스 공지</span><textarea name="notice" rows={4} maxLength={500}
         defaultValue={view.settings.notice} /></label>
       <button className="button primary" disabled={save.isPending}>서비스 설정 저장</button>

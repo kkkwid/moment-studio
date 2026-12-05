@@ -251,7 +251,7 @@ td small { display: block; margin-top: 4px; }
 }
 
 .editor-proposal { margin-bottom: 16px; }
-.editor-proposal select {
+.editor-proposal select, .editor-proposal textarea {
   min-height: 50px; min-width: 0; border: 1px solid var(--line); border-radius: 10px;
   padding: 0 14px; background: var(--input); color: var(--text);
 }

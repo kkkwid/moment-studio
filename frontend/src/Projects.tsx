@@ -162,10 +162,9 @@ function ProjectPage({ accountId, id }: { accountId: string; id: string }) {
   function render(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const form = new FormData(event.currentTarget)
-    actions.mutate(() => api.post(path + '/render', { seconds: Number(form.get('seconds')), aspect: form.get('aspect') }))
+    actions.mutate(() => api.post(path + '/render', { aspect: form.get('aspect') }))
   }
 
-  const maxDuration = Math.min(1800, policy.data?.limits?.maxDurationSeconds ?? 1800)
   const hasPhotos = !!photos.data?.usage.count
   if (project.isPending) return <main className="workspace-main"><p role="status">프로젝트를 불러오는 중…</p></main>
   if (!project.data) return <main className="workspace-main"><Link className="back-link" to="/projects"><ArrowLeft size={16} /> 내 프로젝트</Link>
@@ -223,12 +222,10 @@ function ProjectPage({ accountId, id }: { accountId: string; id: string }) {
         <section className="panel project-section">
           <h2>MP4 만들기</h2>
           <Link className="button primary editor-link" to={path + '/edit'}>장면 편집</Link>
-          <p className="intro">동영상 원본과 자막·음악은 장면 편집에서 사용합니다.</p>
-          {photos.data && photos.data.usage.videoCount === 0 && <form className="video-form" onSubmit={render}>
+          <p className="intro">사진 개수와 동영상 재생 시간을 기준으로 전체 영상 길이를 정합니다.</p>
+          {photos.data && <form className="video-form" onSubmit={render}>
             <label className="field">화면 비율<select name="aspect">{Object.entries(aspects).map(([key, label]) =>
               <option key={key} value={key}>{label}</option>)}</select></label>
-            {policy.data && <Field label="영상 길이 (초)" type="number" name="seconds" min={1} max={maxDuration}
-              defaultValue={Math.min(15, maxDuration)} required />}
             <button className="button primary" disabled={!hasPhotos || uploading || active || actions.isPending || !policy.data}>
               <Film size={17} /> 영상 생성</button>
           </form>}
