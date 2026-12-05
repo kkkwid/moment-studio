@@ -630,8 +630,14 @@ class AuthenticationTest {
         String id = approved(login);
         String token = signIn(login, USER_PASSWORD).access();
         String base = project(token, "길이 자동 결정");
+        var empty = body(expect(request("GET", base + "/render-estimate", null, token, null, false), 200));
+        assertThat(empty.path("durationMs").asInt(-1)).isZero();
+        expect(request("GET", base + "/render-estimate", null, admin.access(), null, false), 404);
         storedSource(base, photo(0xff889922), token);
         storedSource(base, movie("mp4"), token);
+        var estimate = body(expect(request("GET", base + "/render-estimate", null, token, null, false), 200));
+        assertThat(estimate.path("durationMs").asInt()).isEqualTo(5000);
+        assertThat(estimate.path("capped").asBoolean()).isFalse();
         var inputs = Map.of("aspect", "PORTRAIT");
         var queued = body(expect(request("POST", base + "/render", inputs, token, null, false), 202));
         assertThat(queued.path("durationMs").asInt()).isEqualTo(5000);
@@ -641,6 +647,9 @@ class AuthenticationTest {
         assertThat(video.path("format").path("duration").asDouble())
                 .isCloseTo(5.0, org.assertj.core.data.Offset.offset(0.05));
         expect(request("PUT", "/admin/users/" + id + "/quota", Map.of("maxDurationSeconds", 4), admin.access(), null, false), 200);
+        var limited = body(expect(request("GET", base + "/render-estimate", null, token, null, false), 200));
+        assertThat(limited.path("durationMs").asInt()).isEqualTo(4000);
+        assertThat(limited.path("capped").asBoolean()).isTrue();
         var capped = body(expect(request("POST", base + "/render", inputs, token, null, false), 202));
         assertThat(capped.path("durationMs").asInt()).isEqualTo(4000);
         awaitJob(capped.path("id").asText(), token);

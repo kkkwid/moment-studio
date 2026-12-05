@@ -25,6 +25,7 @@ class VideoJobs {
     record Job(UUID id, UUID projectId, String status, int seconds, int durationMs, Aspect aspect, Instant createdAt,
                Instant startedAt, Instant finishedAt, String errorCode, int processedPhotos, int totalPhotos,
                Instant expiresAt) {}
+    record RenderEstimate(int durationMs, boolean capped) {}
     record Usage(long storageBytes, long dailyRenders, long monthlyRenders) {}
 
     private static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
@@ -79,6 +80,20 @@ class VideoJobs {
                 .orElseThrow(VideoJobs::jobMissing);
     }
 
+    RenderEstimate estimate(UUID owner, UUID project) {
+        projects.get(owner, project);
+        return estimate(plans.sources(project), quota.policy(owner));
+    }
+
+    private static RenderEstimate estimate(List<EditPlan.Source> sources, QuotaService.Policy policy) {
+        int maximum = policy.administratorExemption() ? ResourceGuard.MAX_RENDER_SECONDS
+                : Math.min(ResourceGuard.MAX_RENDER_SECONDS, policy.limits().maxDurationSeconds());
+        int preferred = sources.stream().mapToInt(AutomaticDuration::preferred).sum();
+        int target = Math.min(maximum * 10, preferred);
+        if (target < sources.size()) throw ApiError.invalid("현재 길이 한도에 맞게 원본 수를 줄여 주세요.");
+        return new RenderEstimate(target * 100, target < preferred);
+    }
+
     @Transactional
     public Job enqueue(UUID owner, UUID project, Aspect aspect) {
         var policy = quota.lockPolicy(owner);
@@ -86,9 +101,7 @@ class VideoJobs {
         projects.requireIdle(project);
 
         var sources = plans.sources(project);
-        int maximum = policy.administratorExemption() ? ResourceGuard.MAX_RENDER_SECONDS
-                : Math.min(ResourceGuard.MAX_RENDER_SECONDS, policy.limits().maxDurationSeconds());
-        int target = Math.min(maximum * 10, sources.stream().mapToInt(AutomaticDuration::preferred).sum());
+        int target = estimate(sources, policy).durationMs() / 100;
         int[] lengths = AutomaticDuration.distribute(sources, target);
         var scenes = new java.util.ArrayList<EditPlan.Scene>();
         for (int i = 0; i < sources.size(); i++) {

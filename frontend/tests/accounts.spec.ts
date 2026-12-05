@@ -178,6 +178,7 @@ test('파일 선택과 이미지 붙여넣기로 MP4를 만들고 다운로드',
   await expect(page.getByText(image.label, { exact: true })).toBeVisible()
   await page.getByLabel('화면 비율').selectOption('PORTRAIT')
   await expect(page.getByLabel('영상 길이 (초)')).toHaveCount(0)
+  await expect(page.getByRole('status').filter({ hasText: '예상 길이 6초' })).toBeVisible()
   await page.getByRole('button', { name: '영상 생성' }).click()
   await expect(page.getByText('생성 완료', { exact: true })).toBeVisible({ timeout: 30_000 })
 

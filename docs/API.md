@@ -43,6 +43,7 @@
 | GET | /projects/{id}/media?page=0 | 200 `{items,hasMore,usage:{count,bytes,videoCount}}`, 50장 단위 |
 | POST | /projects/{id}/media?name=photo.jpg | `application/octet-stream` 본문 한 장 → 201 사진 |
 | DELETE | /projects/{id}/media/{photoId} | 204 |
+| GET | /projects/{id}/render-estimate | 기본 영상의 예상 길이 `{durationMs, capped}`. 원본이 없으면 0을 반환한다. |
 | POST | /projects/{id}/render | `{aspect}` → 202 작업 객체. 원본을 기준으로 길이를 자동 산정한다. |
 | GET | /projects/{id}/jobs | 200 최근 30개 작업 |
 | GET | /jobs/{id} | 200 작업 객체 |

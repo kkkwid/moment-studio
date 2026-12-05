@@ -42,6 +42,11 @@ class VideoController {
         return jobs.list(ProjectController.owner(token), id);
     }
 
+    @GetMapping("/projects/{id}/render-estimate")
+    VideoJobs.RenderEstimate estimate(@AuthenticationPrincipal Jwt token, @PathVariable UUID id) {
+        return jobs.estimate(ProjectController.owner(token), id);
+    }
+
     @PostMapping("/projects/{id}/render")
     @ResponseStatus(HttpStatus.ACCEPTED)
     VideoJobs.Job render(@AuthenticationPrincipal Jwt token, @PathVariable UUID id, @Valid @RequestBody RenderRequest input) {
