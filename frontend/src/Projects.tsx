@@ -79,12 +79,17 @@ function ProjectPage({ accountId, id }: { accountId: string; id: string }) {
   const project = useQuery({ queryKey: ['project', accountId, id], queryFn: async () => (await api.get<Project>(path)).data })
   const photos = useQuery({ queryKey: ['photos', accountId, id, photoPage], enabled: project.isSuccess,
     queryFn: async () => (await api.get<Photos>(path + '/media', { params: { page: photoPage } })).data })
+  const estimate = useQuery({
+    queryKey: ['render-estimate', accountId, id],
+    enabled: !!photos.data?.usage.count,
+    queryFn: async () => (await api.get<{ durationMs: number; capped: boolean }>(path + '/render-estimate')).data,
+  })
   const jobs = useQuery({ queryKey: ['jobs', accountId, id], enabled: project.isSuccess,
     queryFn: async () => (await api.get<Job[]>(path + '/jobs')).data,
     refetchInterval: (query) => query.state.data?.some((job) => job.status === 'QUEUED' || job.status === 'RENDERING') ? 1500 : false })
   const active = jobs.data?.some((job) => job.status === 'QUEUED' || job.status === 'RENDERING')
   const invalidate = () => {
-    for (const key of ['project', 'photos', 'jobs', 'usage', 'edit-plan']) void client.invalidateQueries({ queryKey: [key, accountId] })
+    for (const key of ['project', 'photos', 'jobs', 'usage', 'edit-plan', 'render-estimate']) void client.invalidateQueries({ queryKey: [key, accountId] })
   }
   const actions = useMutation({ mutationFn: async (request: () => Promise<unknown>) => request(), onSuccess: invalidate })
   const remove = useMutation({
@@ -223,6 +228,11 @@ function ProjectPage({ accountId, id }: { accountId: string; id: string }) {
           <h2>MP4 만들기</h2>
           <Link className="button primary editor-link" to={path + '/edit'}>장면 편집</Link>
           <p className="intro">사진 개수와 동영상 재생 시간을 기준으로 전체 영상 길이를 정합니다.</p>
+          {hasPhotos && <p className="intro" role="status">
+            {estimate.isFetching ? '예상 길이 계산 중' : estimate.isSuccess &&
+              `예상 길이 ${estimate.data.durationMs / 1000}초${estimate.data.capped ? ' (이용 한도 적용)' : ''}`}
+          </p>}
+          <Notice>{hasPhotos && estimate.error && errorMessage(estimate.error)}</Notice>
           {photos.data && <form className="video-form" onSubmit={render}>
             <label className="field">화면 비율<select name="aspect">{Object.entries(aspects).map(([key, label]) =>
               <option key={key} value={key}>{label}</option>)}</select></label>

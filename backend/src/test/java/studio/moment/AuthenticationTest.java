@@ -630,8 +630,14 @@ class AuthenticationTest {
         String id = approved(login);
         String token = signIn(login, USER_PASSWORD).access();
         String base = project(token, "길이 자동 결정");
+        var empty = body(expect(request("GET", base + "/render-estimate", null, token, null, false), 200));
+        assertThat(empty.path("durationMs").asInt(-1)).isZero();
+        expect(request("GET", base + "/render-estimate", null, admin.access(), null, false), 404);
         storedSource(base, photo(0xff889922), token);
         storedSource(base, movie("mp4"), token);
+        var estimate = body(expect(request("GET", base + "/render-estimate", null, token, null, false), 200));
+        assertThat(estimate.path("durationMs").asInt()).isEqualTo(5000);
+        assertThat(estimate.path("capped").asBoolean()).isFalse();
         var inputs = Map.of("aspect", "PORTRAIT");
         var queued = body(expect(request("POST", base + "/render", inputs, token, null, false), 202));
         assertThat(queued.path("durationMs").asInt()).isEqualTo(5000);
@@ -641,6 +647,9 @@ class AuthenticationTest {
         assertThat(video.path("format").path("duration").asDouble())
                 .isCloseTo(5.0, org.assertj.core.data.Offset.offset(0.05));
         expect(request("PUT", "/admin/users/" + id + "/quota", Map.of("maxDurationSeconds", 4), admin.access(), null, false), 200);
+        var limited = body(expect(request("GET", base + "/render-estimate", null, token, null, false), 200));
+        assertThat(limited.path("durationMs").asInt()).isEqualTo(4000);
+        assertThat(limited.path("capped").asBoolean()).isTrue();
         var capped = body(expect(request("POST", base + "/render", inputs, token, null, false), 202));
         assertThat(capped.path("durationMs").asInt()).isEqualTo(4000);
         awaitJob(capped.path("id").asText(), token);
@@ -649,8 +658,9 @@ class AuthenticationTest {
     @Test
     void aiSuggestionsRequireConsentReserveMonthlyBudgetAndFallback() throws Exception {
         String base = project(admin.access(), "외부 전송에서 제외할 프로젝트 이름");
-        storedSource(base, photo(0xff55aa22), admin.access());
         var options = Map.of("style", "TRAVEL", "selection", "INCLUDE_ALL", "aspect", "PORTRAIT", "quality", "HD");
+        String photoId = storedSource(base, photo(0xff112277), admin.access());
+        String videoId = storedSource(base, movie("mp4"), admin.access());
         var settings = new java.util.HashMap<String, Object>(options);
         settings.put("instruction", "차분하게");
         settings.put("consent", false);
@@ -665,11 +675,16 @@ class AuthenticationTest {
         var template = body(expect(request("POST", base + "/edit-plan/suggest-template", options, admin.access(), null, false), 200));
         AI_RESPONSE.set(json.writeValueAsString(Map.of("status", "completed", "usage", Map.of("input_tokens", 40, "output_tokens", 75),
                 "output", List.of(Map.of("type", "message", "content", List.of(Map.of("type", "output_text", "text", template.toString())))))));
-        jdbc.update("update tb_service_settings set monthly_ai_budget_krw = 200");
+        jdbc.update("update tb_service_settings set monthly_ai_budget_krw = 300");
         try {
+            settings.put("includeFrames", true);
+            expect(request("POST", path, settings, admin.access(), null, false), 400);
+            assertThat(AI_REQUEST.get()).isNull();
+            settings.put("includeFrames", false);
             var suggestion = body(expect(request("POST", path, settings, admin.access(), null, false), 200));
             assertThat(suggestion.path("origin").asText()).isEqualTo("OPENAI");
-            assertThat(suggestion.path("suggestion").path("durationMs").asInt()).isEqualTo(3000);
+            assertThat(suggestion.path("suggestion").path("durationMs").asInt()).isEqualTo(5000);
+            assertThat(suggestion.path("analyzedFrames").asInt(-1)).isZero();
             var payload = json.readTree(AI_REQUEST.get());
             assertThat(payload.path("store").asBoolean()).isFalse();
             assertThat(payload.path("text").path("format").path("strict").asBoolean()).isTrue();
@@ -677,6 +692,42 @@ class AuthenticationTest {
             assertThat(jdbc.queryForObject("select output_tokens from tb_ai_edit_reservation where input_tokens = 40",
                     Integer.class)).isEqualTo(75);
 
+            settings.put("includeFrames", true);
+            settings.put("frameConsent", true);
+            settings.put("selection", "CURATED");
+            var curated = (com.fasterxml.jackson.databind.node.ObjectNode) template.deepCopy();
+            curated.put("selection", "CURATED").put("durationMs", 2000);
+            var curatedPlan = (com.fasterxml.jackson.databind.node.ObjectNode) curated.path("plan");
+            var chosen = json.createArrayNode();
+            for (var scene : template.path("plan").path("scenes")) {
+                if (scene.path("sourceId").asText().equals(videoId)) chosen.add(scene);
+            }
+            curatedPlan.set("scenes", chosen);
+            curated.putArray("omissions").addObject().put("sourceId", photoId).put("reason", "요청에 더 어울리는 영상 선택");
+            AI_RESPONSE.set(json.writeValueAsString(Map.of("status", "completed",
+                    "output", List.of(Map.of("type", "message", "content", List.of(Map.of("type", "output_text", "text", curated.toString())))))));
+            var visual = body(expect(request("POST", path, settings, admin.access(), null, false), 200));
+            assertThat(visual.path("origin").asText()).isEqualTo("OPENAI");
+            assertThat(visual.path("analyzedFrames").asInt()).isEqualTo(2);
+            assertThat(visual.path("suggestion").path("durationMs").asInt()).isEqualTo(2000);
+            assertThat(visual.path("suggestion").path("omissions").path(0).path("sourceId").asText()).isEqualTo(photoId);
+            var content = json.readTree(AI_REQUEST.get()).path("input").path(0).path("content");
+            assertThat(content.size()).isEqualTo(5);
+            assertThat(List.of(content.path(1).path("text").asText(), content.path(3).path("text").asText()))
+                    .containsExactlyInAnyOrder("Next image: sourceId=" + photoId + ", timeMs=0",
+                            "Next image: sourceId=" + videoId + ", timeMs=1000");
+            for (int index : List.of(2, 4)) {
+                assertThat(content.path(index).path("type").asText()).isEqualTo("input_image");
+                var imageUrl = content.path(index).path("image_url").asText();
+                String prefix = "data:image/jpeg;base64,";
+                assertThat(imageUrl).startsWith(prefix);
+                byte[] jpeg = Base64.getDecoder().decode(imageUrl.substring(prefix.length()));
+                var image = javax.imageio.ImageIO.read(new java.io.ByteArrayInputStream(jpeg));
+                assertThat(image).isNotNull();
+                assertThat(Math.max(image.getWidth(), image.getHeight())).isLessThanOrEqualTo(384);
+            }
+
+            settings.put("includeFrames", false);
             AI_RESPONSE.set(null);
             var unavailable = body(expect(request("POST", path, settings, admin.access(), null, false), 200));
             assertThat(unavailable.path("origin").asText()).isEqualTo("TEMPLATE");
