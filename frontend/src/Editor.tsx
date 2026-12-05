@@ -51,6 +51,7 @@ function EditorForm({ accountId, id, initial }: { accountId: string; id: string;
   const [template, setTemplate] = useState<Template>('')
   const [sourceId, setSourceId] = useState(initial.sources[0]?.id ?? '')
   const [scenePage, setScenePage] = useState(0)
+  const [beforeSuggestion, setBeforeSuggestion] = useState<{ plan: Plan; template: Template; page: number }>()
   const sources = initial.sources
   const byId = new Map(sources.map((source) => [source.id, source]))
   const selectedSource = byId.has(sourceId) ? sourceId : sources[0]?.id ?? ''
@@ -118,8 +119,9 @@ function EditorForm({ accountId, id, initial }: { accountId: string; id: string;
     save.reset()
   }
   return <>
-    <EditSuggestion path={path} plan={plan} sources={sources} max={max} disabled={save.isPending || !policy.isSuccess}
+    <EditSuggestion path={path} plan={plan} sources={sources} disabled={save.isPending || !policy.isSuccess}
       apply={(suggestion) => {
+        setBeforeSuggestion({ plan, template, page: scenePage })
         setPlan(suggestion)
         setTemplate('')
         setScenePage(0)
@@ -138,6 +140,15 @@ function EditorForm({ accountId, id, initial }: { accountId: string; id: string;
     </fieldset>
     <fieldset className="panel project-section editor-timeline" disabled={save.isPending}>
       <legend>타임라인</legend>
+      {beforeSuggestion && <div className="video-actions">
+        <button className="button outline small" type="button" onClick={() => {
+          setPlan(beforeSuggestion.plan)
+          setTemplate(beforeSuggestion.template)
+          setScenePage(beforeSuggestion.page)
+          setBeforeSuggestion(undefined)
+          save.reset()
+        }}>제안 적용 취소</button>
+      </div>}
       <div className="editor-summary"><strong>총 {seconds.toLocaleString('ko-KR')}초</strong>
         <span>{plan.scenes.length}장면 · 최대 {max.toLocaleString('ko-KR')}초</span></div>
       <div className="editor-add">

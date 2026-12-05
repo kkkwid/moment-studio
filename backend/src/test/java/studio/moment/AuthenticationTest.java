@@ -42,8 +42,30 @@ class AuthenticationTest {
     private static final String LOGIN = "/auth/login";
     @org.junit.jupiter.api.io.TempDir static java.nio.file.Path TEST_STORAGE;
 
+    private static final java.util.concurrent.atomic.AtomicReference<String> AI_RESPONSE = new java.util.concurrent.atomic.AtomicReference<>();
+    private static final java.util.concurrent.atomic.AtomicReference<String> AI_REQUEST = new java.util.concurrent.atomic.AtomicReference<>();
+    private static com.sun.net.httpserver.HttpServer aiServer;
+
     @DynamicPropertySource
-    static void properties(DynamicPropertyRegistry registry) {
+    static void properties(DynamicPropertyRegistry registry) throws IOException {
+        aiServer = com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress("127.0.0.1", 0), 0);
+        aiServer.createContext("/responses", exchange -> {
+            try (exchange) {
+                AI_REQUEST.set(new String(exchange.getRequestBody().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8));
+                var response = AI_RESPONSE.get();
+                if (response == null) {
+                    exchange.sendResponseHeaders(500, -1);
+                    return;
+                }
+                byte[] data = response.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+                exchange.sendResponseHeaders(200, data.length);
+                exchange.getResponseBody().write(data);
+            }
+        });
+        aiServer.start();
+        registry.add("moment.ai.key", () -> UUID.randomUUID().toString());
+        registry.add("moment.ai.request-reserve-krw", () -> "100");
+        registry.add("moment.ai.endpoint", () -> "http://127.0.0.1:" + aiServer.getAddress().getPort() + "/responses");
         var database = new PostgreSQLContainer<>("postgres:17-alpine");
         database.start();
         registry.add("spring.datasource.url", database::getJdbcUrl);
@@ -437,7 +459,7 @@ class AuthenticationTest {
             assertThat(availability.path("notice").asText()).isEqualTo("점검 테스트");
             assertThat(availability.has("monthlyAiBudgetKrw")).isFalse();
             expect(request("POST", "/auth/signup", signup(newLogin()), null, null, true), 503);
-            expect(request("POST", base + "/render", Map.of("seconds", 2, "aspect", "PORTRAIT"), member, null, false), 503);
+            expect(request("POST", base + "/render", Map.of("aspect", "PORTRAIT"), member, null, false), 503);
             expect(http.send(upload(base + "/media", photo(0x445577), member), HttpResponse.BodyHandlers.ofString()), 503);
 
             replacement.put("videoPaused", false);
@@ -498,7 +520,7 @@ class AuthenticationTest {
             try (var statement = connection.createStatement()) {
                 statement.execute("select pg_advisory_xact_lock(73610431)");
             }
-            var job = body(expect(request("POST", base + "/render", Map.of("seconds", 2, "aspect", "PORTRAIT"),
+            var job = body(expect(request("POST", base + "/render", Map.of("aspect", "PORTRAIT"),
                     bearer, null, false), 202));
             String id = job.path("id").asText();
             var listing = body(expect(request("GET", root + "?owner=" + owner + "&kind=PROJECT&status=QUEUED",
@@ -597,6 +619,76 @@ class AuthenticationTest {
         return java.nio.file.Files.readAllBytes(file);
     }
 
+    @org.junit.jupiter.api.AfterAll
+    void stopAiServer() {
+        if (aiServer != null) aiServer.stop(0);
+    }
+
+    @Test
+    void automaticRenderingUsesPhotoCountVideoDurationAndTheMemberCap() throws Exception {
+        String login = newLogin();
+        String id = approved(login);
+        String token = signIn(login, USER_PASSWORD).access();
+        String base = project(token, "길이 자동 결정");
+        storedSource(base, photo(0xff889922), token);
+        storedSource(base, movie("mp4"), token);
+        var inputs = Map.of("aspect", "PORTRAIT");
+        var queued = body(expect(request("POST", base + "/render", inputs, token, null, false), 202));
+        assertThat(queued.path("durationMs").asInt()).isEqualTo(5000);
+        String job = queued.path("id").asText();
+        awaitJob(job, token);
+        var video = inspectOutput(downloadVideo(job, token));
+        assertThat(video.path("format").path("duration").asDouble())
+                .isCloseTo(5.0, org.assertj.core.data.Offset.offset(0.05));
+        expect(request("PUT", "/admin/users/" + id + "/quota", Map.of("maxDurationSeconds", 4), admin.access(), null, false), 200);
+        var capped = body(expect(request("POST", base + "/render", inputs, token, null, false), 202));
+        assertThat(capped.path("durationMs").asInt()).isEqualTo(4000);
+        awaitJob(capped.path("id").asText(), token);
+    }
+
+    @Test
+    void aiSuggestionsRequireConsentReserveMonthlyBudgetAndFallback() throws Exception {
+        String base = project(admin.access(), "외부 전송에서 제외할 프로젝트 이름");
+        storedSource(base, photo(0xff55aa22), admin.access());
+        var options = Map.of("style", "TRAVEL", "selection", "INCLUDE_ALL", "aspect", "PORTRAIT", "quality", "HD");
+        var settings = new java.util.HashMap<String, Object>(options);
+        settings.put("instruction", "차분하게");
+        settings.put("consent", false);
+        String path = base + "/edit-plan/suggest-ai";
+        expect(request("POST", path, settings, admin.access(), null, false), 400);
+
+        settings.put("consent", true);
+        var unfunded = body(expect(request("POST", path, settings, admin.access(), null, false), 200));
+        assertThat(unfunded.path("origin").asText()).isEqualTo("TEMPLATE");
+        assertThat(AI_REQUEST.get()).isNull();
+
+        var template = body(expect(request("POST", base + "/edit-plan/suggest-template", options, admin.access(), null, false), 200));
+        AI_RESPONSE.set(json.writeValueAsString(Map.of("status", "completed", "usage", Map.of("input_tokens", 40, "output_tokens", 75),
+                "output", List.of(Map.of("type", "message", "content", List.of(Map.of("type", "output_text", "text", template.toString())))))));
+        jdbc.update("update tb_service_settings set monthly_ai_budget_krw = 200");
+        try {
+            var suggestion = body(expect(request("POST", path, settings, admin.access(), null, false), 200));
+            assertThat(suggestion.path("origin").asText()).isEqualTo("OPENAI");
+            assertThat(suggestion.path("suggestion").path("durationMs").asInt()).isEqualTo(3000);
+            var payload = json.readTree(AI_REQUEST.get());
+            assertThat(payload.path("store").asBoolean()).isFalse();
+            assertThat(payload.path("text").path("format").path("strict").asBoolean()).isTrue();
+            assertThat(payload.path("input").asText()).contains("차분하게").doesNotContain("외부 전송에서 제외할 프로젝트 이름");
+            assertThat(jdbc.queryForObject("select output_tokens from tb_ai_edit_reservation where input_tokens = 40",
+                    Integer.class)).isEqualTo(75);
+
+            AI_RESPONSE.set(null);
+            var unavailable = body(expect(request("POST", path, settings, admin.access(), null, false), 200));
+            assertThat(unavailable.path("origin").asText()).isEqualTo("TEMPLATE");
+            AI_REQUEST.set(null);
+            var exhausted = body(expect(request("POST", path, settings, admin.access(), null, false), 200));
+            assertThat(exhausted.path("reason").asText()).contains("예산");
+            assertThat(AI_REQUEST.get()).isNull();
+        } finally {
+            jdbc.update("update tb_service_settings set monthly_ai_budget_krw = 0");
+        }
+    }
+
     @Test
     void templateSuggestionUsesProjectSourcesAndAppliesTheMemberDurationLimit() throws Exception {
         String login = newLogin();
@@ -622,8 +714,10 @@ class AuthenticationTest {
         assertThat(suggested.path("plan").path("quality").asText()).isEqualTo("FHD");
 
         input.put("seconds", 3);
-        expect(request("POST", endpoint, input, token, null, false), 422);
-        input.put("seconds", 1);
+        expect(request("POST", endpoint, input, token, null, false), 400);
+        input.remove("seconds");
+        expect(request("PUT", "/admin/users/" + owner + "/quota", Map.of("maxDurationSeconds", 1),
+                admin.access(), null, false), 200);
         input.put("selection", "CURATED");
         var curated = body(expect(request("POST", endpoint, input, token, null, false), 200));
         assertThat(curated.path("plan").path("scenes").get(0).path("sourceId").asText()).isEqualTo(second);
@@ -847,15 +941,12 @@ class AuthenticationTest {
         String project = body(expect(request("POST", "/projects", Map.of("title", "렌더 테스트"), token, null, false), 201))
                 .path("id").asText();
         String base = "/projects/" + project;
-        var settings = Map.of("seconds", 4, "aspect", "PORTRAIT");
+        var settings = Map.of("aspect", "PORTRAIT");
         expect(request("POST", base + "/render", settings, token, null, false), 400);
         for (int color : List.of(0xffdd6600, 0xff0066dd)) {
             expect(http.send(upload(base + "/media", photo(color), token), HttpResponse.BodyHandlers.ofString()), 201);
         }
-        expect(request("PUT", "/admin/users/" + member + "/quota", Map.of("maxDurationSeconds", 3, "dailyRenders", 1),
-                admin.access(), null, false), 200);
-        var constrained = body(expect(request("POST", base + "/render", settings, token, null, false), 422));
-        assertThat(constrained.path("code").asText()).isEqualTo("VIDEO_DURATION_LIMIT");
+        expect(request("POST", base + "/render", Map.of("seconds", 3, "aspect", "PORTRAIT"), token, null, false), 400);
         expect(request("PUT", "/admin/users/" + member + "/quota", Map.of("maxDurationSeconds", 4, "dailyRenders", 1),
                 admin.access(), null, false), 200);
         var job = body(expect(request("POST", base + "/render", settings, token, null, false), 202));
@@ -895,7 +986,7 @@ class AuthenticationTest {
         assertThat(stream.path("codec_name").asText()).isEqualTo("h264");
         assertThat(stream.path("width").asInt()).isEqualTo(720);
         assertThat(stream.path("height").asInt()).isEqualTo(1280);
-        assertThat(stream.path("nb_frames").asInt()).isEqualTo(100);
+        assertThat(stream.path("nb_frames").asInt()).isEqualTo(120);
         assertThat(metadata.path("format").path("duration").asDouble()).isEqualTo(4.0);
         status(member, "SUSPENDED", "영상 세션 검증", 200);
         expect(request("GET", video + "/preview", null, null, ticketValue, false), 401);

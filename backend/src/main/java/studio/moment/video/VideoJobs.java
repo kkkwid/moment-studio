@@ -1,9 +1,6 @@
 package studio.moment.video;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import jakarta.validation.constraints.Max;
-import jakarta.validation.constraints.Min;
-import jakarta.validation.constraints.NotNull;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.ZoneId;
@@ -24,7 +21,7 @@ class VideoJobs {
         final int height;
         Aspect(int width, int height) { this.width = width; this.height = height; }
     }
-    record Request(@Min(1) @Max(ResourceGuard.MAX_RENDER_SECONDS) int seconds, @NotNull Aspect aspect) {}
+    private record Request(int seconds, Aspect aspect) {}
     record Job(UUID id, UUID projectId, String status, int seconds, int durationMs, Aspect aspect, Instant createdAt,
                Instant startedAt, Instant finishedAt, String errorCode, int processedPhotos, int totalPhotos,
                Instant expiresAt) {}
@@ -83,11 +80,23 @@ class VideoJobs {
     }
 
     @Transactional
-    public Job enqueue(UUID owner, UUID project, Request request) {
+    public Job enqueue(UUID owner, UUID project, Aspect aspect) {
         var policy = quota.lockPolicy(owner);
         projects.get(owner, project);
         projects.requireIdle(project);
-        return enqueue(owner, project, request, null, policy);
+
+        var sources = plans.sources(project);
+        int maximum = policy.administratorExemption() ? ResourceGuard.MAX_RENDER_SECONDS
+                : Math.min(ResourceGuard.MAX_RENDER_SECONDS, policy.limits().maxDurationSeconds());
+        int target = Math.min(maximum * 10, sources.stream().mapToInt(AutomaticDuration::preferred).sum());
+        int[] lengths = AutomaticDuration.distribute(sources, target);
+        var scenes = new java.util.ArrayList<EditPlan.Scene>();
+        for (int i = 0; i < sources.size(); i++) {
+            scenes.add(new EditPlan.Scene(sources.get(i).id(), 0, lengths[i], "",
+                    EditPlan.Tone.ORIGINAL, EditPlan.Motion.STILL, EditPlan.Transition.CUT));
+        }
+        var plan = new EditPlan(aspect, EditPlan.Quality.HD, EditPlan.Fit.FIT, EditPlan.Music.NONE, 0, 100, scenes);
+        return enqueue(owner, project, planRequest(plan), plan, policy);
     }
 
     @Transactional

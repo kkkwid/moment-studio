@@ -96,7 +96,7 @@ test "$(wc -c < "$test_dir/source.png")" -gt 65536
 file=$(request -H "$authorization" -H "Origin: $origin" -H 'Content-Type: application/octet-stream' \
     --data-binary "@$test_dir/source.png" "$origin/api/v1/projects/$project/media?name=source.png" | jq -er .id)
 job=$(request -H "$authorization" -H "Origin: $origin" -H 'Content-Type: application/json' \
-    --data '{"seconds":2,"aspect":"PORTRAIT"}' "$origin/api/v1/projects/$project/render" | jq -er .id)
+    --data '{"aspect":"PORTRAIT"}' "$origin/api/v1/projects/$project/render" | jq -er .id)
 
 for ((attempt=0; attempt<45; attempt++)); do
     state=$(request -H "$authorization" "$origin/api/v1/jobs/$job" | jq -er .status)
