@@ -25,26 +25,28 @@ class ShortsStudio {
     record HighlightSuggestion(String mode, List<Cut> cuts) {}
     record Batch(@NotNull @Valid Settings settings, @NotEmpty @Size(max = MAX_CLIPS) List<@NotNull @Valid Cut> cuts) {}
     record ClipEdit(Settings settings, Cut cut) {}
-    record Detail(ProjectService.Project project, MediaService.Photo source, List<VideoJobs.Job> clips) {}
+    record Detail(ProjectService.Project project, MediaService.Photo source, List<VideoJobs.Job> clips, ShortsLinks.Reference reference) {}
 
     private final ProjectService projects;
     private final MediaService media;
     private final VideoJobs jobs;
     private final VideoFiles files;
     private final RepresentativeFrames frames;
+    private final ShortsLinks links;
 
-    ShortsStudio(ProjectService projects, MediaService media, VideoJobs jobs, VideoFiles files, RepresentativeFrames frames) {
+    ShortsStudio(ProjectService projects, MediaService media, VideoJobs jobs, VideoFiles files, RepresentativeFrames frames, ShortsLinks links) {
         this.projects = projects;
         this.media = media;
         this.jobs = jobs;
         this.files = files;
         this.frames = frames;
+        this.links = links;
     }
 
     Detail detail(UUID owner, UUID project) {
         var entry = projects.get(owner, project, KIND);
         var sources = media.list(owner, project, 0, KIND).items();
-        return new Detail(entry, sources.isEmpty() ? null : sources.getFirst(), jobs.list(owner, project, KIND));
+        return new Detail(entry, sources.isEmpty() ? null : sources.getFirst(), jobs.list(owner, project, KIND), links.find(project));
     }
 
     List<Cut> suggest(UUID owner, UUID project, Suggest request) {

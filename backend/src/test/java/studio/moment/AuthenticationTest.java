@@ -45,6 +45,9 @@ class AuthenticationTest {
     private static final java.util.concurrent.atomic.AtomicReference<String> AI_RESPONSE = new java.util.concurrent.atomic.AtomicReference<>();
     private static final java.util.concurrent.atomic.AtomicReference<String> AI_REQUEST = new java.util.concurrent.atomic.AtomicReference<>();
     private static final java.util.concurrent.atomic.AtomicReference<String> MODERATION_REQUEST = new java.util.concurrent.atomic.AtomicReference<>();
+    private static final java.util.concurrent.atomic.AtomicReference<String> VEO_REQUEST = new java.util.concurrent.atomic.AtomicReference<>();
+    private static final java.util.concurrent.atomic.AtomicBoolean VEO_DONE = new java.util.concurrent.atomic.AtomicBoolean();
+    private static final java.util.concurrent.atomic.AtomicReference<byte[]> VEO_VIDEO = new java.util.concurrent.atomic.AtomicReference<>();
     private static com.sun.net.httpserver.HttpServer aiServer;
 
     @DynamicPropertySource
@@ -79,9 +82,39 @@ class AuthenticationTest {
                 exchange.getResponseBody().write(response);
             }
         });
+        aiServer.createContext("/v1beta/models/", exchange -> {
+            try (exchange) {
+                if (exchange.getRequestMethod().equals("POST")) {
+                    VEO_REQUEST.set(new String(exchange.getRequestBody().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8));
+                    byte[] result = "{\"name\":\"models/test-model/operations/test-op\"}".getBytes();
+                    exchange.sendResponseHeaders(200, result.length);
+                    exchange.getResponseBody().write(result);
+                } else {
+                    String url = "http://127.0.0.1:" + aiServer.getAddress().getPort() + "/v1beta/files/fixture:download";
+                    var payload = VEO_DONE.get() ? Map.of("done", true, "response", Map.of("generateVideoResponse",
+                            Map.of("generatedSamples", List.of(Map.of("video", Map.of("uri", url)))))) : Map.of("done", false);
+                    byte[] result = new ObjectMapper().writeValueAsBytes(payload);
+                    exchange.sendResponseHeaders(200, result.length);
+                    exchange.getResponseBody().write(result);
+                }
+            }
+        });
+        aiServer.createContext("/v1beta/files/fixture:download", exchange -> {
+            try (exchange) {
+                byte[] video = VEO_VIDEO.get();
+                exchange.sendResponseHeaders(200, video.length);
+                exchange.getResponseBody().write(video);
+            }
+        });
         aiServer.start();
         registry.add("moment.ai.key", () -> UUID.randomUUID().toString());
         registry.add("moment.ai.request-reserve-krw", () -> "100");
+        registry.add("moment.prompt-video.key", () -> UUID.randomUUID().toString());
+        registry.add("moment.prompt-video.encryption-key", () -> UUID.randomUUID().toString());
+        registry.add("moment.prompt-video.reserve-krw", () -> "777");
+        registry.add("moment.prompt-video.model", () -> "test-model");
+        registry.add("moment.prompt-video.poll-ms", () -> "500");
+        registry.add("moment.prompt-video.origin", () -> "http://127.0.0.1:" + aiServer.getAddress().getPort());
         registry.add("moment.moderation.enabled", () -> true);
         registry.add("moment.moderation.key", () -> UUID.randomUUID().toString());
         registry.add("moment.moderation.endpoint", () -> "http://127.0.0.1:" + aiServer.getAddress().getPort() + "/moderations");
@@ -455,6 +488,81 @@ class AuthenticationTest {
     }
 
     @Test
+    void encryptedTextRoundTripsAndRejectsWrongKeys() {
+        String secret = UUID.randomUUID().toString();
+        String text = "암호화 검증 문장";
+        byte[] first = jdbc.queryForObject("select public.moment_encrypt_text(?,?)", byte[].class, text, secret);
+        byte[] second = jdbc.queryForObject("select public.moment_encrypt_text(?,?)", byte[].class, text, secret);
+        assertThat(first).isNotEqualTo(second);
+        assertThat(jdbc.queryForObject("select public.moment_decrypt_text(?,?)", String.class, first, secret)).isEqualTo(text);
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> jdbc.queryForObject(
+                "select public.moment_decrypt_text(?,?)", String.class, first, UUID.randomUUID().toString()))
+                .isInstanceOf(org.springframework.dao.DataAccessException.class);
+    }
+
+    @Test
+    void administratorPromptCreatesDownloadableVideoThroughVeo() throws Exception {
+        String path = "/admin/shorts/prompt-videos";
+        String memberLogin = newLogin();
+        approved(memberLogin);
+        String member = signIn(memberLogin, USER_PASSWORD).access();
+        String token = admin.access();
+        var input = Map.of("prompt", "저녁 하늘과 잔잔한 파도", "aspect", "9:16", "consent", true);
+        expect(request("POST", path, input, member, null, false), 403);
+        expect(request("POST", path, Map.of("prompt", "파도", "aspect", "9:16", "consent", false), token, null, false), 400);
+        expect(request("POST", path, input, token, null, false), 422);
+
+        VEO_VIDEO.set(movie("mp4", "8"));
+        jdbc.update("""
+                update tb_service_settings set monthly_ai_budget_krw =
+                    (select coalesce(sum(reserved_krw),0)+777 from tb_ai_edit_reservation)
+                """);
+        try {
+            var creation = body(expect(request("POST", path, input, token, null, false), 202));
+            assertThat(creation.path("status").asText()).isEqualTo("QUEUED");
+            String id = creation.path("id").asText();
+            expect(request("POST", path, input, token, null, false), 409);
+            VEO_DONE.set(true);
+            boolean done = false;
+            for (int attempt = 0; attempt < 40; attempt++) {
+                var item = body(expect(request("GET", path, null, token, null, false), 200)).path("items").get(0);
+                if (item.path("status").asText().equals("COMPLETED")) { done = true; break; }
+                Thread.sleep(300);
+            }
+            assertThat(done).isTrue();
+            assertThat(json.readTree(VEO_REQUEST.get()).path("instances").path(0).path("prompt").asText())
+                    .isEqualTo(input.get("prompt"));
+            assertThat(json.readTree(VEO_REQUEST.get()).path("parameters").path("aspectRatio").asText()).isEqualTo("9:16");
+            assertThat(jdbc.queryForObject("select prompt_ciphertext is null from tb_prompt_video where id=?",
+                    Boolean.class, UUID.fromString(id))).isTrue();
+            expect(request("GET", path + "/" + id + "/download", null, token, null, false), 200);
+            expect(request("GET", path + "/" + id + "/download", null, member, null, false), 403);
+        } finally {
+            jdbc.update("update tb_service_settings set monthly_ai_budget_krw=0");
+            jdbc.update("delete from tb_ai_edit_reservation where reserved_krw=777");
+        }
+    }
+
+    @Test
+    void shortsLinksNormalizePublicReferencesAndRejectUnapprovedImports() throws Exception {
+        String root = "/admin/shorts/projects";
+        String token = admin.access();
+        var project = body(expect(request("POST", root, Map.of("title", "출처 링크", "rightsConfirmed", true), token, null, false), 201));
+        String path = root + "/" + project.path("id").asText();
+        expect(request("POST", path + "/link", Map.of("url", "https://127.0.0.1/video.mp4", "rightsConfirmed", true),
+                token, null, false), 400);
+        var youtube = body(expect(request("POST", path + "/link", Map.of("url", "https://youtu.be/abcd1234XYZ?si=test",
+                "rightsConfirmed", true), token, null, false), 200));
+        assertThat(youtube.path("reference").path("url").asText()).isEqualTo("https://www.youtube.com/watch?v=abcd1234XYZ");
+        assertThat(youtube.path("source").isNull()).isTrue();
+        expect(request("POST", path + "/link", Map.of("url", "https://tv.naver.com/v/123456", "rightsConfirmed", true),
+                token, null, false), 200);
+        var details = body(expect(request("GET", path, null, token, null, false), 200));
+        assertThat(details.path("reference").path("platform").asText()).isEqualTo("NAVER");
+        assertThat(details.path("source").isNull()).isTrue();
+    }
+
+    @Test
     void mediaReviewRequiresAdminAndAllowsOneIdenticalUpload() throws Exception {
         String memberLogin = newLogin();
         approved(memberLogin);
@@ -499,12 +607,14 @@ class AuthenticationTest {
         assertThat(cuts.get(1).path("length").asInt()).isEqualTo(300);
     }
 
-    private static byte[] movie(String format) throws Exception {
+    private static byte[] movie(String format) throws Exception { return movie(format, "2"); }
+
+    private static byte[] movie(String format, String seconds) throws Exception {
         var file = java.nio.file.Files.createTempFile(TEST_STORAGE, "source-", "." + format);
         var process = new ProcessBuilder("ffmpeg", "-nostdin", "-loglevel", "error", "-y",
                 "-f", "lavfi", "-i", "color=c=blue:size=160x120:rate=30",
                 "-f", "lavfi", "-i", "sine=frequency=420:sample_rate=48000",
-                "-t", "2", "-c:v", "libx264", "-threads", "2", "-c:a", "aac", file.toString())
+                "-t", seconds, "-c:v", "libx264", "-threads", "2", "-c:a", "aac", file.toString())
                 .redirectError(ProcessBuilder.Redirect.DISCARD).start();
         assertThat(process.waitFor(10, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
         assertThat(process.exitValue()).isZero();

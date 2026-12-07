@@ -280,6 +280,11 @@ test('Shorts Studio에서 두 세로 클립을 만들고 ZIP으로 다운로드'
   await page.getByRole('button', { name: '숏폼 프로젝트 만들기' }).click()
   await expect(page.getByRole('heading', { name: title, exact: true })).toBeVisible()
 
+  await page.getByLabel('영상 링크', { exact: true }).fill('https://tv.naver.com/v/123456')
+  await page.getByRole('checkbox', { name: '이 영상을 사용하고 편집할 권리가 있습니다.' }).check()
+  await page.getByRole('button', { name: '영상 링크 등록', exact: true }).click()
+  await expect(page.getByRole('link', { name: '네이버 TV 출처 영상' })).toHaveAttribute('href', 'https://tv.naver.com/v/123456')
+
   const source = testInfo.outputPath('shorts-source.mp4')
   await mkdir(dirname(source), { recursive: true })
   await promisify(execFile)('ffmpeg', ['-nostdin', '-loglevel', 'error', '-y',
