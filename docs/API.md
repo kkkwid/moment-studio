@@ -76,7 +76,7 @@
 
 제안의 `plan`은 기존 편집본과 같은 형식이다. 모든 원본을 포함하는 `INCLUDE_ALL`은 제외 배열이 비어 있어야 한다. `CURATED`에서는 사용하지 않은 원본의 ID와 각각의 이유를 포함한다.
 
-- `POST /projects/{id}/edit-plan/suggest-ai`는 `{style,selection,aspect,quality,instruction,consent}`를 받는다. `consent: true`가 필요하다. 선택 필드 `includeFrames: true`를 보내면 `frameConsent: true`도 필요하다. 전송에는 원본 20개 이하의 식별 정보와 최대 8장의 축소 JPEG가 포함된다. 동영상에서는 중간 시점의 프레임을 사용한다.
+- `POST /projects/{id}/edit-plan/suggest-ai`는 `{style,selection,aspect,quality,instruction,consent}`를 받는다. `consent: true`가 필요하다. 선택 필드 `includeFrames: true`를 보내면 `frameConsent: true`도 필요하다. 전송에는 원본 20개 이하의 식별 정보와 최대 8장의 축소 JPEG가 포함된다. 동영상 기본 프레임은 중간 시점이다. 20초 이상인 원본은 처리 시간 내에 여러 시점을 비교하고, 전체 8장 한도에서 원본당 최대 3장을 시간과 함께 전송한다.
 - 응답은 `{origin,reason,suggestion,analyzedFrames}`다. AI 설정·예산·전송·검증 상태에 따라 템플릿으로 대체할 수 있다. 프레임 분석의 `CURATED` 모드는 자동 산정한 길이 안에서 원본을 선별해 더 짧은 제안을 반환할 수 있다. 제안은 장면 편집에서 확인한 뒤 적용하고 저장한다.
 
 ## PHASE 5 관리자 Shorts Studio

@@ -412,6 +412,24 @@ class AuthenticationTest {
         return java.nio.file.Files.readAllBytes(file);
     }
 
+    private static byte[] highlightMovie() throws Exception {
+        var file = java.nio.file.Files.createTempFile(TEST_STORAGE, "highlights-", ".mp4");
+        try {
+            var process = new ProcessBuilder("ffmpeg", "-nostdin", "-loglevel", "error", "-y",
+                    "-f", "lavfi", "-i", "color=c=red:size=160x120:rate=10:d=8",
+                    "-f", "lavfi", "-i", "color=c=black:size=160x120:rate=10:d=8",
+                    "-f", "lavfi", "-i", "color=c=blue:size=160x120:rate=10:d=8",
+                    "-filter_complex", "[0:v][1:v][2:v]concat=n=3:v=1:a=0",
+                    "-c:v", "libx264", "-threads", "1", file.toString())
+                    .redirectError(ProcessBuilder.Redirect.DISCARD).start();
+            assertThat(process.waitFor(10, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+            assertThat(process.exitValue()).isZero();
+            return java.nio.file.Files.readAllBytes(file);
+        } finally {
+            java.nio.file.Files.deleteIfExists(file);
+        }
+    }
+
     @Test
     void shortsProjectsRequireAdministratorRightsAndAnEligibleSource() throws Exception {
         String memberLogin = newLogin();
@@ -660,7 +678,7 @@ class AuthenticationTest {
         String base = project(admin.access(), "외부 전송에서 제외할 프로젝트 이름");
         var options = Map.of("style", "TRAVEL", "selection", "INCLUDE_ALL", "aspect", "PORTRAIT", "quality", "HD");
         String photoId = storedSource(base, photo(0xff112277), admin.access());
-        String videoId = storedSource(base, movie("mp4"), admin.access());
+        String videoId = storedSource(base, highlightMovie(), admin.access());
         var settings = new java.util.HashMap<String, Object>(options);
         settings.put("instruction", "차분하게");
         settings.put("consent", false);
@@ -683,7 +701,7 @@ class AuthenticationTest {
             settings.put("includeFrames", false);
             var suggestion = body(expect(request("POST", path, settings, admin.access(), null, false), 200));
             assertThat(suggestion.path("origin").asText()).isEqualTo("OPENAI");
-            assertThat(suggestion.path("suggestion").path("durationMs").asInt()).isEqualTo(5000);
+            assertThat(suggestion.path("suggestion").path("durationMs").asInt()).isEqualTo(27000);
             assertThat(suggestion.path("analyzedFrames").asInt(-1)).isZero();
             var payload = json.readTree(AI_REQUEST.get());
             assertThat(payload.path("store").asBoolean()).isFalse();
@@ -696,11 +714,14 @@ class AuthenticationTest {
             settings.put("frameConsent", true);
             settings.put("selection", "CURATED");
             var curated = (com.fasterxml.jackson.databind.node.ObjectNode) template.deepCopy();
-            curated.put("selection", "CURATED").put("durationMs", 2000);
+            curated.put("selection", "CURATED").put("durationMs", 3000);
             var curatedPlan = (com.fasterxml.jackson.databind.node.ObjectNode) curated.path("plan");
             var chosen = json.createArrayNode();
             for (var scene : template.path("plan").path("scenes")) {
-                if (scene.path("sourceId").asText().equals(videoId)) chosen.add(scene);
+                if (scene.path("sourceId").asText().equals(videoId)) {
+                    var highlight = (com.fasterxml.jackson.databind.node.ObjectNode) scene.deepCopy();
+                    chosen.add(highlight.put("start", 160).put("length", 30));
+                }
             }
             curatedPlan.set("scenes", chosen);
             curated.putArray("omissions").addObject().put("sourceId", photoId).put("reason", "요청에 더 어울리는 영상 선택");
@@ -708,15 +729,16 @@ class AuthenticationTest {
                     "output", List.of(Map.of("type", "message", "content", List.of(Map.of("type", "output_text", "text", curated.toString())))))));
             var visual = body(expect(request("POST", path, settings, admin.access(), null, false), 200));
             assertThat(visual.path("origin").asText()).isEqualTo("OPENAI");
-            assertThat(visual.path("analyzedFrames").asInt()).isEqualTo(2);
-            assertThat(visual.path("suggestion").path("durationMs").asInt()).isEqualTo(2000);
+            assertThat(visual.path("analyzedFrames").asInt()).isEqualTo(3);
+            assertThat(visual.path("suggestion").path("durationMs").asInt()).isEqualTo(3000);
             assertThat(visual.path("suggestion").path("omissions").path(0).path("sourceId").asText()).isEqualTo(photoId);
             var content = json.readTree(AI_REQUEST.get()).path("input").path(0).path("content");
-            assertThat(content.size()).isEqualTo(5);
-            assertThat(List.of(content.path(1).path("text").asText(), content.path(3).path("text").asText()))
-                    .containsExactlyInAnyOrder("Next image: sourceId=" + photoId + ", timeMs=0",
-                            "Next image: sourceId=" + videoId + ", timeMs=1000");
-            for (int index : List.of(2, 4)) {
+            assertThat(visual.path("suggestion").path("plan").path("scenes").path(0).path("start").asInt()).isEqualTo(160);
+            assertThat(content.size()).isEqualTo(7);
+            assertThat(content.path(1).path("text").asText()).isEqualTo("Next image: sourceId=" + photoId + ", timeMs=0");
+            assertThat(content.path(3).path("text").asText()).isEqualTo("Next image: sourceId=" + videoId + ", timeMs=2400");
+            assertThat(content.path(5).path("text").asText()).isEqualTo("Next image: sourceId=" + videoId + ", timeMs=16800");
+            for (int index : List.of(2, 4, 6)) {
                 assertThat(content.path(index).path("type").asText()).isEqualTo("input_image");
                 var imageUrl = content.path(index).path("image_url").asText();
                 String prefix = "data:image/jpeg;base64,";
