@@ -86,7 +86,7 @@ class AuthenticationTest {
             try (exchange) {
                 if (exchange.getRequestMethod().equals("POST")) {
                     VEO_REQUEST.set(new String(exchange.getRequestBody().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8));
-                    byte[] result = "{\"name\":\"models/test-model/operations/test-op\"}".getBytes();
+                    byte[] result = "{\"name\":\"models/veo-3.1-fast-generate-preview/operations/test-op\"}".getBytes();
                     exchange.sendResponseHeaders(200, result.length);
                     exchange.getResponseBody().write(result);
                 } else {
@@ -112,7 +112,6 @@ class AuthenticationTest {
         registry.add("moment.prompt-video.key", () -> UUID.randomUUID().toString());
         registry.add("moment.prompt-video.encryption-key", () -> UUID.randomUUID().toString());
         registry.add("moment.prompt-video.reserve-krw", () -> "777");
-        registry.add("moment.prompt-video.model", () -> "test-model");
         registry.add("moment.prompt-video.poll-ms", () -> "500");
         registry.add("moment.prompt-video.origin", () -> "http://127.0.0.1:" + aiServer.getAddress().getPort());
         registry.add("moment.moderation.enabled", () -> true);

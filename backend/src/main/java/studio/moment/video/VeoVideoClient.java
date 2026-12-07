@@ -19,7 +19,8 @@ import org.springframework.stereotype.Component;
 @Component
 class VeoVideoClient {
     private static final String FILE = "/v1beta/files/[A-Za-z0-9_-]+:download";
-    private static final String OPERATION = "models/[A-Za-z0-9_-]+/operations/[A-Za-z0-9_-]+";
+    private static final String MODEL = "[A-Za-z0-9][A-Za-z0-9_.-]*";
+    private static final String OPERATION = "models/" + MODEL + "/operations/[A-Za-z0-9_-]+";
     record Poll(boolean done, String download) {}
     record Download(long length, InputStream stream) implements AutoCloseable {
         @Override public void close() throws IOException { stream.close(); }
@@ -37,7 +38,7 @@ class VeoVideoClient {
         this.json = json;
         this.key = key;
         this.origin = origin;
-        if (!model.matches("[A-Za-z0-9_-]+")) throw new IllegalArgumentException("Invalid video model");
+        if (!model.matches(MODEL)) throw new IllegalArgumentException("Invalid video model");
         this.model = model;
     }
 
