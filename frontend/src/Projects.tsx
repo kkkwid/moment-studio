@@ -1,4 +1,5 @@
 import { useEffect, useEffectEvent, useRef, useState } from 'react'
+import { MediaModerationConsent, useMediaModeration } from './MediaModeration'
 import type { FormEvent } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -76,6 +77,7 @@ function ProjectPage({ accountId, id }: { accountId: string; id: string }) {
   const [pasteError, setPasteError] = useState('')
   const abort = useRef<AbortController | null>(null)
   const policy = useVideoPolicy(accountId)
+  const moderation = useMediaModeration(accountId)
   const project = useQuery({ queryKey: ['project', accountId, id], queryFn: async () => (await api.get<Project>(path)).data })
   const photos = useQuery({ queryKey: ['photos', accountId, id, photoPage], enabled: project.isSuccess,
     queryFn: async () => (await api.get<Photos>(path + '/media', { params: { page: photoPage } })).data })
@@ -129,6 +131,10 @@ function ProjectPage({ accountId, id }: { accountId: string; id: string }) {
 
   async function uploadFiles(files: File[]) {
     if (!files.length || abort.current) return
+    if (!moderation.canUpload) {
+      setPasteError('원본 검사 정책을 확인하고 전송 동의가 필요한 경우 먼저 동의해 주세요.')
+      return
+    }
     const controller = new AbortController()
     abort.current = controller
     setPasteError('')
@@ -142,7 +148,7 @@ function ProjectPage({ accountId, id }: { accountId: string; id: string }) {
         update(index, { status: '업로드 중' })
         try {
           await api.post(path + '/media', file, {
-            params: { name: file.name }, headers: { 'Content-Type': 'application/octet-stream' },
+            params: { name: file.name, moderationConsent: moderation.consent }, headers: { 'Content-Type': 'application/octet-stream' },
             signal: controller.signal, timeout: 180_000,
             onUploadProgress: (event) => update(index, { sent: Math.min(file.size, event.loaded) }),
           })
@@ -199,9 +205,10 @@ function ProjectPage({ accountId, id }: { accountId: string; id: string }) {
           {policy.data?.administratorExemption && <> · 관리자 일반 한도 면제</>}</p>}
         <p className="intro">JPG·PNG·HEIC·HEIF·MP4·MOV · 파일당 32 MiB</p>
         <p className="intro">복사한 사진이나 스크린샷은 Ctrl+V 또는 Cmd+V로 추가할 수 있습니다.</p>
+        <MediaModerationConsent moderation={moderation} busy={uploading} />
         <label className="button outline project-upload"><ImagePlus size={17} /> 원본 선택
           <input aria-label="원본 선택" type="file" accept=".jpg,.jpeg,.png,.heic,.heif,.mp4,.mov,image/jpeg,image/png,image/heic,image/heif,video/mp4,video/quicktime" multiple
-            disabled={uploading || active || jobs.isPending} onChange={(event) => {
+            disabled={uploading || active || jobs.isPending || !moderation.canUpload} onChange={(event) => {
               void uploadFiles(Array.from(event.currentTarget.files ?? []))
               event.currentTarget.value = ''
             }} /></label>
@@ -212,7 +219,7 @@ function ProjectPage({ accountId, id }: { accountId: string; id: string }) {
             {item.status === '업로드 중' && <progress max={Math.max(1, item.file.size)} value={item.sent} />}
             {item.error && <small>{item.error}</small>}</li>)}</ul>
           {!uploading && upload.some((item) => item.status === '실패') && <button className="button outline small"
-            disabled={active} onClick={() => void uploadFiles(upload.filter((item) => item.status === '실패').map((item) => item.file))}>실패 항목 다시 시도</button>}
+            disabled={active || !moderation.canUpload} onClick={() => void uploadFiles(upload.filter((item) => item.status === '실패').map((item) => item.file))}>실패 항목 다시 시도</button>}
         </details>}
         <Notice>{pasteError}</Notice>
         <Notice>{photos.error && errorMessage(photos.error)}</Notice>

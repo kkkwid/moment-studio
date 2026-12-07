@@ -127,6 +127,7 @@ test('390px 모바일 화면에서 폼, 비밀번호 표시, 테마 전환', asy
 test('파일 선택과 이미지 붙여넣기로 MP4를 만들고 다운로드', async ({ context, page }) => {
   await loginAdministrator(page)
   await context.grantPermissions(['clipboard-read', 'clipboard-write'])
+  await page.route('**/users/me/media-moderation', (route) => route.fulfill({ json: { enabled: true } }))
 
   const title = 'MP4 테스트 ' + randomBytes(5).toString('hex')
   await page.getByRole('link', { name: '프로젝트', exact: true }).click()
@@ -145,6 +146,11 @@ test('파일 선택과 이미지 붙여넣기로 MP4를 만들고 다운로드',
     return canvas.toDataURL('image/jpeg').split(',')[1]
   })
   const picker = page.getByLabel('원본 선택')
+  const moderationConsent = page.getByRole('checkbox', { name: /업로드 검사를 위해/ })
+  await expect(moderationConsent).toBeVisible()
+  await expect(picker).toBeDisabled()
+  await moderationConsent.check()
+  await expect(picker).toBeEnabled()
   await picker.setInputFiles({ name: 'sunset.jpg', mimeType: 'image/jpeg', buffer: Buffer.from(jpg, 'base64') })
   await expect(page.getByText('sunset.jpg', { exact: true })).toBeVisible()
 
@@ -172,6 +178,7 @@ test('파일 선택과 이미지 붙여넣기로 MP4를 만들고 다운로드',
     && response.request().method() === 'POST')
   await page.keyboard.press('ControlOrMeta+V')
   const pasted = await uploaded
+  expect(new URL(pasted.url()).searchParams.get('moderationConsent')).toBe('true')
   expect(pasted.status()).toBe(201)
   const image = await pasted.json() as { label: string; format: string }
   expect(image.format).toBe('png')
@@ -238,6 +245,9 @@ test('HEIC·MOV를 장면으로 편집하고 저장한 설정으로 MP4 생성',
   await picker.setInputFiles([still, clip])
   await expect(page.getByText('source.mov', { exact: true })).toBeVisible()
   await page.getByRole('link', { name: '장면 편집', exact: true }).click()
+  await page.getByRole('button', { name: '편집 제안 만들기' }).click()
+  await page.getByText('제안 장면 및 제외 원본 0개').click()
+  await expect(page.getByText(/source\.mov · 2초 · 원본 0–2초/)).toBeVisible()
   await page.getByLabel('스타일 템플릿').selectOption('TRAVEL')
   await page.getByRole('button', { name: '원본 모두 추가' }).click()
   await page.getByRole('button', { name: '장면 2 위로' }).click()
@@ -364,6 +374,7 @@ test('템플릿 제안을 미리 확인한 뒤 타임라인에 적용하고 저�
   await page.getByRole('checkbox', { name: /편집 요청과 원본 식별자/ }).check()
   await expect(suggestionButton).toBeEnabled()
   await page.getByLabel('사진과 동영상 대표 프레임 분석').check()
+  await expect(page.getByText(/20초 이상 동영상은 여러 시점을 비교/)).toBeVisible()
   await expect(suggestionButton).toBeDisabled()
   const frameConsent = page.getByRole('checkbox', { name: /축소한 사진과 동영상 대표 프레임을/ })
   await frameConsent.check()

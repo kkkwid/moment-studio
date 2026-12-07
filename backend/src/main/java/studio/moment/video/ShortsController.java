@@ -126,9 +126,10 @@ class ShortsController {
     @PostMapping(value = "/{id}/source", consumes = MediaType.APPLICATION_OCTET_STREAM_VALUE)
     @ResponseStatus(HttpStatus.CREATED)
     MediaService.Photo source(@AuthenticationPrincipal Jwt token, @PathVariable UUID id,
-                              @RequestParam String name, HttpServletRequest request) throws IOException {
+                              @RequestParam String name, @RequestParam(defaultValue = "false") boolean moderationConsent,
+                              HttpServletRequest request) throws IOException {
         return media.upload(ProjectController.owner(token), id, name, request.getContentLengthLong(),
-                request.getInputStream(), KIND);
+                request.getInputStream(), KIND, moderationConsent);
     }
 
     @DeleteMapping("/{id}")

@@ -36,9 +36,11 @@ class MediaService {
     private final VideoStorage storage;
     private final TransactionTemplate transactions;
     private final AccountRepository accounts;
+    private final MediaModeration moderation;
 
     MediaService(JdbcTemplate jdbc, ProjectService projects, QuotaService quota, ResourceGuard guard,
-                 VideoStorage storage, TransactionTemplate transactions, AccountRepository accounts, ServiceSettings service) {
+                 VideoStorage storage, TransactionTemplate transactions, AccountRepository accounts, ServiceSettings service,
+                 MediaModeration moderation) {
         this.jdbc = jdbc;
         this.service = service;
         this.projects = projects;
@@ -47,6 +49,7 @@ class MediaService {
         this.storage = storage;
         this.transactions = transactions;
         this.accounts = accounts;
+        this.moderation = moderation;
     }
 
     Page list(UUID owner, UUID project, int page) {
@@ -64,19 +67,18 @@ class MediaService {
         return new Page(rows.size() > 50 ? rows.subList(0, 50) : rows, rows.size() > 50, projectUsage(project));
     }
 
-    Photo upload(UUID owner, UUID project, String originalName, long contentLength, InputStream input) {
-        return upload(owner, project, originalName, contentLength, input, ProjectService.Kind.PROJECT);
-    }
-
-    Photo upload(UUID owner, UUID project, String originalName, long contentLength, InputStream input, ProjectService.Kind kind) {
+    Photo upload(UUID owner, UUID project, String originalName, long contentLength, InputStream input,
+                 ProjectService.Kind kind, boolean moderationConsent) {
         projects.get(owner, project, kind);
         service.requireVideoIntake();
         String label = label(originalName);
+        moderation.requireReady(moderationConsent);
         long maxBytes = kind == ProjectService.Kind.SHORTS ? ResourceGuard.MAX_SHORT_SOURCE_BYTES : ResourceGuard.MAX_FILE_BYTES;
         guard.beginUpload(contentLength, maxBytes);
         try {
             var staged = storage.stage(input, maxBytes);
             try {
+                moderation.check(label, staged);
                 return transactions.execute(status -> admit(owner, project, label, staged, kind));
             } finally {
                 storage.discard(staged.path());

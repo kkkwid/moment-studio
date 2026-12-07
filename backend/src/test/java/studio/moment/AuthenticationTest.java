@@ -44,6 +44,7 @@ class AuthenticationTest {
 
     private static final java.util.concurrent.atomic.AtomicReference<String> AI_RESPONSE = new java.util.concurrent.atomic.AtomicReference<>();
     private static final java.util.concurrent.atomic.AtomicReference<String> AI_REQUEST = new java.util.concurrent.atomic.AtomicReference<>();
+    private static final java.util.concurrent.atomic.AtomicReference<String> MODERATION_REQUEST = new java.util.concurrent.atomic.AtomicReference<>();
     private static com.sun.net.httpserver.HttpServer aiServer;
 
     @DynamicPropertySource
@@ -62,9 +63,28 @@ class AuthenticationTest {
                 exchange.getResponseBody().write(data);
             }
         });
+        aiServer.createContext("/moderations", exchange -> {
+            try (exchange) {
+                var request = new ObjectMapper().readTree(exchange.getRequestBody());
+                MODERATION_REQUEST.set(request.toString());
+                String name = request.path("input").path(0).path("text").asText();
+                if (name.equals("review-unavailable.png")) {
+                    exchange.sendResponseHeaders(503, -1);
+                    return;
+                }
+                var categories = Map.of("sexual", name.equals("review-block.png"), "sexual/minors", false,
+                        "illicit", name.equals("review-block.mp4"), "illicit/violent", false, "violence/graphic", false);
+                byte[] response = new ObjectMapper().writeValueAsBytes(Map.of("results", List.of(Map.of("categories", categories))));
+                exchange.sendResponseHeaders(200, response.length);
+                exchange.getResponseBody().write(response);
+            }
+        });
         aiServer.start();
         registry.add("moment.ai.key", () -> UUID.randomUUID().toString());
         registry.add("moment.ai.request-reserve-krw", () -> "100");
+        registry.add("moment.moderation.enabled", () -> true);
+        registry.add("moment.moderation.key", () -> UUID.randomUUID().toString());
+        registry.add("moment.moderation.endpoint", () -> "http://127.0.0.1:" + aiServer.getAddress().getPort() + "/moderations");
         registry.add("moment.ai.endpoint", () -> "http://127.0.0.1:" + aiServer.getAddress().getPort() + "/responses");
         var database = new PostgreSQLContainer<>("postgres:17-alpine");
         database.start();
@@ -400,6 +420,40 @@ class AuthenticationTest {
         }
     }
 
+    @Test
+    void mediaModerationRequiresConsentAndPreventsBlockedOrUncheckedUploads() throws Exception {
+        String token = admin.access();
+        String media = project(token, "콘텐츠 검사") + "/media";
+        var policy = body(expect(request("GET", "/users/me/media-moderation", null, token, null, false), 200));
+        assertThat(policy.path("enabled").asBoolean()).isTrue();
+        byte[] photo = photo(0xff6a7b8c);
+        MODERATION_REQUEST.set(null);
+        var consent = body(expect(http.send(upload(media, photo, token, "review-block.png", false),
+                HttpResponse.BodyHandlers.ofString()), 422));
+        assertThat(consent.path("code").asText()).isEqualTo("MEDIA_MODERATION_CONSENT_REQUIRED");
+        assertThat(MODERATION_REQUEST.get()).isNull();
+
+        var blocked = body(expect(http.send(upload(media, photo, token, "review-block.png", true),
+                HttpResponse.BodyHandlers.ofString()), 422));
+        assertThat(blocked.path("code").asText()).isEqualTo("MEDIA_CONTENT_BLOCKED");
+        var reviewed = json.readTree(MODERATION_REQUEST.get());
+        assertThat(reviewed.path("model").asText()).isEqualTo("omni-moderation-latest");
+        assertThat(reviewed.path("input").size()).isEqualTo(2);
+        assertThat(reviewed.path("input").path(1).path("image_url").path("url").asText()).startsWith("data:image/jpeg;base64,");
+
+        var blockedVideo = body(expect(http.send(upload(media, movie("mp4"), token, "review-block.mp4", true),
+                HttpResponse.BodyHandlers.ofString()), 422));
+        assertThat(blockedVideo.path("code").asText()).isEqualTo("MEDIA_CONTENT_BLOCKED");
+        assertThat(json.readTree(MODERATION_REQUEST.get()).path("input").size()).isEqualTo(6);
+
+        var unavailable = body(expect(http.send(upload(media, photo, token, "review-unavailable.png", true),
+                HttpResponse.BodyHandlers.ofString()), 503));
+        assertThat(unavailable.path("code").asText()).isEqualTo("MEDIA_MODERATION_UNAVAILABLE");
+        assertThat(body(expect(request("GET", media, null, token, null, false), 200)).path("items").size()).isZero();
+        expect(http.send(upload(media, photo, token), HttpResponse.BodyHandlers.ofString()), 201);
+        assertThat(body(expect(request("GET", media, null, token, null, false), 200)).path("items").size()).isEqualTo(1);
+    }
+
     private static byte[] movie(String format) throws Exception {
         var file = java.nio.file.Files.createTempFile(TEST_STORAGE, "source-", "." + format);
         var process = new ProcessBuilder("ffmpeg", "-nostdin", "-loglevel", "error", "-y",
@@ -410,6 +464,24 @@ class AuthenticationTest {
         assertThat(process.waitFor(10, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
         assertThat(process.exitValue()).isZero();
         return java.nio.file.Files.readAllBytes(file);
+    }
+
+    private static byte[] highlightMovie() throws Exception {
+        var file = java.nio.file.Files.createTempFile(TEST_STORAGE, "highlights-", ".mp4");
+        try {
+            var process = new ProcessBuilder("ffmpeg", "-nostdin", "-loglevel", "error", "-y",
+                    "-f", "lavfi", "-i", "color=c=red:size=160x120:rate=10:d=8",
+                    "-f", "lavfi", "-i", "color=c=black:size=160x120:rate=10:d=8",
+                    "-f", "lavfi", "-i", "color=c=blue:size=160x120:rate=10:d=8",
+                    "-filter_complex", "[0:v][1:v][2:v]concat=n=3:v=1:a=0",
+                    "-c:v", "libx264", "-threads", "1", file.toString())
+                    .redirectError(ProcessBuilder.Redirect.DISCARD).start();
+            assertThat(process.waitFor(10, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+            assertThat(process.exitValue()).isZero();
+            return java.nio.file.Files.readAllBytes(file);
+        } finally {
+            java.nio.file.Files.deleteIfExists(file);
+        }
     }
 
     @Test
@@ -660,7 +732,7 @@ class AuthenticationTest {
         String base = project(admin.access(), "외부 전송에서 제외할 프로젝트 이름");
         var options = Map.of("style", "TRAVEL", "selection", "INCLUDE_ALL", "aspect", "PORTRAIT", "quality", "HD");
         String photoId = storedSource(base, photo(0xff112277), admin.access());
-        String videoId = storedSource(base, movie("mp4"), admin.access());
+        String videoId = storedSource(base, highlightMovie(), admin.access());
         var settings = new java.util.HashMap<String, Object>(options);
         settings.put("instruction", "차분하게");
         settings.put("consent", false);
@@ -675,7 +747,7 @@ class AuthenticationTest {
         var template = body(expect(request("POST", base + "/edit-plan/suggest-template", options, admin.access(), null, false), 200));
         AI_RESPONSE.set(json.writeValueAsString(Map.of("status", "completed", "usage", Map.of("input_tokens", 40, "output_tokens", 75),
                 "output", List.of(Map.of("type", "message", "content", List.of(Map.of("type", "output_text", "text", template.toString())))))));
-        jdbc.update("update tb_service_settings set monthly_ai_budget_krw = 300");
+        jdbc.update("update tb_service_settings set monthly_ai_budget_krw = 400");
         try {
             settings.put("includeFrames", true);
             expect(request("POST", path, settings, admin.access(), null, false), 400);
@@ -683,7 +755,7 @@ class AuthenticationTest {
             settings.put("includeFrames", false);
             var suggestion = body(expect(request("POST", path, settings, admin.access(), null, false), 200));
             assertThat(suggestion.path("origin").asText()).isEqualTo("OPENAI");
-            assertThat(suggestion.path("suggestion").path("durationMs").asInt()).isEqualTo(5000);
+            assertThat(suggestion.path("suggestion").path("durationMs").asInt()).isEqualTo(27000);
             assertThat(suggestion.path("analyzedFrames").asInt(-1)).isZero();
             var payload = json.readTree(AI_REQUEST.get());
             assertThat(payload.path("store").asBoolean()).isFalse();
@@ -696,11 +768,14 @@ class AuthenticationTest {
             settings.put("frameConsent", true);
             settings.put("selection", "CURATED");
             var curated = (com.fasterxml.jackson.databind.node.ObjectNode) template.deepCopy();
-            curated.put("selection", "CURATED").put("durationMs", 2000);
+            curated.put("selection", "CURATED").put("durationMs", 3000);
             var curatedPlan = (com.fasterxml.jackson.databind.node.ObjectNode) curated.path("plan");
             var chosen = json.createArrayNode();
             for (var scene : template.path("plan").path("scenes")) {
-                if (scene.path("sourceId").asText().equals(videoId)) chosen.add(scene);
+                if (scene.path("sourceId").asText().equals(videoId)) {
+                    var highlight = (com.fasterxml.jackson.databind.node.ObjectNode) scene.deepCopy();
+                    chosen.add(highlight.put("start", 160).put("length", 30));
+                }
             }
             curatedPlan.set("scenes", chosen);
             curated.putArray("omissions").addObject().put("sourceId", photoId).put("reason", "요청에 더 어울리는 영상 선택");
@@ -708,15 +783,16 @@ class AuthenticationTest {
                     "output", List.of(Map.of("type", "message", "content", List.of(Map.of("type", "output_text", "text", curated.toString())))))));
             var visual = body(expect(request("POST", path, settings, admin.access(), null, false), 200));
             assertThat(visual.path("origin").asText()).isEqualTo("OPENAI");
-            assertThat(visual.path("analyzedFrames").asInt()).isEqualTo(2);
-            assertThat(visual.path("suggestion").path("durationMs").asInt()).isEqualTo(2000);
+            assertThat(visual.path("analyzedFrames").asInt()).isEqualTo(3);
+            assertThat(visual.path("suggestion").path("durationMs").asInt()).isEqualTo(3000);
             assertThat(visual.path("suggestion").path("omissions").path(0).path("sourceId").asText()).isEqualTo(photoId);
             var content = json.readTree(AI_REQUEST.get()).path("input").path(0).path("content");
-            assertThat(content.size()).isEqualTo(5);
-            assertThat(List.of(content.path(1).path("text").asText(), content.path(3).path("text").asText()))
-                    .containsExactlyInAnyOrder("Next image: sourceId=" + photoId + ", timeMs=0",
-                            "Next image: sourceId=" + videoId + ", timeMs=1000");
-            for (int index : List.of(2, 4)) {
+            assertThat(visual.path("suggestion").path("plan").path("scenes").path(0).path("start").asInt()).isEqualTo(160);
+            assertThat(content.size()).isEqualTo(7);
+            assertThat(content.path(1).path("text").asText()).isEqualTo("Next image: sourceId=" + photoId + ", timeMs=0");
+            assertThat(content.path(3).path("text").asText()).isEqualTo("Next image: sourceId=" + videoId + ", timeMs=2400");
+            assertThat(content.path(5).path("text").asText()).isEqualTo("Next image: sourceId=" + videoId + ", timeMs=16800");
+            for (int index : List.of(2, 4, 6)) {
                 assertThat(content.path(index).path("type").asText()).isEqualTo("input_image");
                 var imageUrl = content.path(index).path("image_url").asText();
                 String prefix = "data:image/jpeg;base64,";
@@ -726,6 +802,21 @@ class AuthenticationTest {
                 assertThat(image).isNotNull();
                 assertThat(Math.max(image.getWidth(), image.getHeight())).isLessThanOrEqualTo(384);
             }
+
+            for (int i = 0; i < 6; i++) {
+                String extraPhoto = storedSource(base, photo(0xff44aa01 + i), admin.access());
+                ((com.fasterxml.jackson.databind.node.ArrayNode) curated.path("omissions")).addObject()
+                        .put("sourceId", extraPhoto).put("reason", "선택한 동영상에 집중");
+            }
+            AI_RESPONSE.set(json.writeValueAsString(Map.of("status", "completed",
+                    "output", List.of(Map.of("type", "message", "content", List.of(Map.of("type", "output_text", "text", curated.toString())))))));
+            var limitedFrames = body(expect(request("POST", path, settings, admin.access(), null, false), 200));
+            assertThat(limitedFrames.path("origin").asText()).isEqualTo("OPENAI");
+            assertThat(limitedFrames.path("analyzedFrames").asInt()).isEqualTo(8);
+            var limitedContent = json.readTree(AI_REQUEST.get()).path("input").path(0).path("content");
+            assertThat(limitedContent.size()).isEqualTo(17);
+            assertThat(limitedContent.toString()).contains("sourceId=" + videoId + ", timeMs=2400")
+                    .doesNotContain("sourceId=" + videoId + ", timeMs=12000");
 
             settings.put("includeFrames", false);
             AI_RESPONSE.set(null);
@@ -1058,7 +1149,12 @@ class AuthenticationTest {
     }
 
     private HttpRequest upload(String path, byte[] bytes, String bearer) {
-        return HttpRequest.newBuilder(uri(path + "?name=upload.png")).header("Authorization", "Bearer " + bearer)
+        return upload(path, bytes, bearer, "upload.png", true);
+    }
+
+    private HttpRequest upload(String path, byte[] bytes, String bearer, String name, boolean moderationConsent) {
+        return HttpRequest.newBuilder(uri(path + "?name=" + name + "&moderationConsent=" + moderationConsent))
+                .header("Authorization", "Bearer " + bearer)
                 .header("Content-Type", "application/octet-stream").POST(HttpRequest.BodyPublishers.ofByteArray(bytes)).build();
     }
 

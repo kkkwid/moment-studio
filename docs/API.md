@@ -53,6 +53,7 @@
 | GET | /videos/{id}/preview | 200 또는 206 MP4, HTTP Range 지원 |
 | GET | /videos/{id}/download | MP4 본문과 attachment 헤더 |
 | DELETE | /videos/{id} | 204 |
+| GET | /users/me/media-moderation | 200 `{enabled}`. 원본 업로드의 검사 전송 동의 요구 여부. |
 | GET | /users/me/policy | 200 `{administratorExemption,limits}` |
 | GET | /users/me/usage | 200 `{storageBytes,dailyRenders,monthlyRenders}` |
 | GET / PUT | /admin/policies/video | 200 기본 한도 객체, ROLE_ADMIN |
@@ -61,6 +62,8 @@
 프로젝트 필드는 `id,title,createdAt,updatedAt`이다. 사진은 `id,label,bytes,format,expiresAt`이며, 작업은 `id,projectId,status,seconds,aspect,createdAt,startedAt,finishedAt,errorCode,processedPhotos,totalPhotos,expiresAt`이다. 완료 MP4와 작업은 같은 ID를 사용한다. 비율은 `LANDSCAPE`, `PORTRAIT`, `SQUARE`를 지원한다.
 
 한도 필드는 `maxFiles,maxUploadBytes,maxDurationSeconds,dailyRenders,monthlyRenders,maxStorageBytes`이다. 회원별 설정의 `null`은 기본 정책 상속을 뜻한다. 관리자 본인의 정책 조회에서는 `administratorExemption=true`와 `limits=null`을 반환한다. 미리보기와 다운로드는 소유자 Bearer 토큰 또는 해당 파일용 쿠키를 사용한다. 다른 회원의 프로젝트·작업·영상은 404를 반환한다. 업로드도 Bearer 필수다. 한도 초과는 422, 파일 크기는 413, 파일 형식은 415, 업로드/렌더 슬롯 포화는 429, 저장 공간 확보 실패는 507이다.
+
+검사 기능이 켜져 있으면 일반 미디어와 Shorts 원본 업로드는 쿼리에 `moderationConsent=true`를 전송해야 한다. 미동의 또는 콘텐츠 차단은 422, 검사 키 누락·프레임 추출 실패·검사 API 장애는 503이다. 두 경우 모두 업로드는 프로젝트에 등록되지 않는다.
 
 ## PHASE 3 편집
 
@@ -76,7 +79,7 @@
 
 제안의 `plan`은 기존 편집본과 같은 형식이다. 모든 원본을 포함하는 `INCLUDE_ALL`은 제외 배열이 비어 있어야 한다. `CURATED`에서는 사용하지 않은 원본의 ID와 각각의 이유를 포함한다.
 
-- `POST /projects/{id}/edit-plan/suggest-ai`는 `{style,selection,aspect,quality,instruction,consent}`를 받는다. `consent: true`가 필요하다. 선택 필드 `includeFrames: true`를 보내면 `frameConsent: true`도 필요하다. 전송에는 원본 20개 이하의 식별 정보와 최대 8장의 축소 JPEG가 포함된다. 동영상에서는 중간 시점의 프레임을 사용한다.
+- `POST /projects/{id}/edit-plan/suggest-ai`는 `{style,selection,aspect,quality,instruction,consent}`를 받는다. `consent: true`가 필요하다. 선택 필드 `includeFrames: true`를 보내면 `frameConsent: true`도 필요하다. 전송에는 원본 20개 이하의 식별 정보와 최대 8장의 축소 JPEG가 포함된다. 동영상 기본 프레임은 중간 시점이다. 20초 이상인 원본은 처리 시간 내에 여러 시점을 비교하고, 전체 8장 한도에서 원본당 최대 3장을 시간과 함께 전송한다.
 - 응답은 `{origin,reason,suggestion,analyzedFrames}`다. AI 설정·예산·전송·검증 상태에 따라 템플릿으로 대체할 수 있다. 프레임 분석의 `CURATED` 모드는 자동 산정한 길이 안에서 원본을 선별해 더 짧은 제안을 반환할 수 있다. 제안은 장면 편집에서 확인한 뒤 적용하고 저장한다.
 
 ## PHASE 5 관리자 Shorts Studio
