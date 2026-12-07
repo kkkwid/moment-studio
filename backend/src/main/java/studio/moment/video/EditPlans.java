@@ -13,10 +13,11 @@ import studio.moment.common.ApiError;
 
 @Service
 class EditPlans {
-    record Save(@Min(0) long revision, @NotNull @Valid EditPlan plan) {}
+    enum Template { DIRECT, TRAVEL, HIGHLIGHTS, MONO }
+    record Save(@Min(0) long revision, @NotNull @Valid EditPlan plan, Template template) {}
     record Revision(@Min(1) long revision) {}
-    record Editor(long revision, EditPlan plan, List<EditPlan.Source> sources) {}
-    private record Stored(long revision, EditPlan plan) {}
+    record Editor(long revision, EditPlan plan, List<EditPlan.Source> sources, Template template) {}
+    private record Stored(long revision, EditPlan plan, Template template) {}
 
     private final JdbcTemplate jdbc;
     private final ProjectService projects;
@@ -34,7 +35,7 @@ class EditPlans {
     public Editor read(UUID owner, UUID project) {
         projects.get(owner, project);
         var stored = stored(project);
-        return new Editor(stored.revision(), stored.plan(), sources(project));
+        return new Editor(stored.revision(), stored.plan(), sources(project), stored.template());
     }
 
     @Transactional
@@ -46,12 +47,14 @@ class EditPlans {
         var sources = sources(project);
         request.plan().validateSources(sources);
         long next = existing.revision() + 1;
+        var template = request.template() == null ? existing.template() : request.template();
         jdbc.update("""
-                insert into tb_project_edit_plan(project_id, revision, document) values (?, ?, cast(? as jsonb))
-                on conflict(project_id) do update set revision = excluded.revision, document = excluded.document, updated_at = now()
-                """, project, next, request.plan().encode(json));
+                insert into tb_project_edit_plan(project_id, revision, document, template) values (?, ?, cast(? as jsonb), ?)
+                on conflict(project_id) do update set revision = excluded.revision, document = excluded.document,
+                    template = excluded.template, updated_at = now()
+                """, project, next, request.plan().encode(json), template.name());
         projects.touch(project);
-        return new Editor(next, request.plan(), sources);
+        return new Editor(next, request.plan(), sources, template);
     }
 
     EditPlan requireRevision(UUID project, long revision) {
@@ -70,9 +73,9 @@ class EditPlans {
 
     private Stored stored(UUID project) {
         return jdbc.query("""
-                select revision, document::text from tb_project_edit_plan where project_id = ?
-                """, (r, n) -> new Stored(r.getLong(1), EditPlan.decode(json, r.getString(2))), project)
-                .stream().findFirst().orElse(new Stored(0, null));
+                select revision, document::text, template from tb_project_edit_plan where project_id = ?
+                """, (r, n) -> new Stored(r.getLong(1), EditPlan.decode(json, r.getString(2)), Template.valueOf(r.getString(3))), project)
+                .stream().findFirst().orElse(new Stored(0, null, Template.DIRECT));
     }
 
     private static ApiError conflict() {

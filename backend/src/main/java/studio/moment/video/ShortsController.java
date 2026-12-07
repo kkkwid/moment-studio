@@ -27,7 +27,7 @@ import studio.moment.config.SecuritySettings;
 class ShortsController {
     private static final ProjectService.Kind KIND = ProjectService.Kind.SHORTS;
 
-    record Create(@NotBlank @Size(max = 100) String title, @AssertTrue boolean rightsConfirmed) {}
+    record Create(@NotBlank @Size(max = 100) String title, @AssertTrue boolean rightsConfirmed, ProjectService.ShortsWorkflow workflow) {}
     private static final String ARCHIVE_TICKET = "moment_shorts_archive";
     record ArchiveSelection(@jakarta.validation.constraints.NotEmpty @Size(max = ShortsStudio.MAX_CLIPS)
                             List<@jakarta.validation.constraints.NotNull UUID> clips) {}
@@ -50,14 +50,15 @@ class ShortsController {
     }
 
     @GetMapping
-    ProjectService.Page list(@AuthenticationPrincipal Jwt token, @RequestParam(defaultValue = "0") int page) {
-        return projects.list(ProjectController.owner(token), page, KIND);
+    ProjectService.Page list(@AuthenticationPrincipal Jwt token, @RequestParam(defaultValue = "0") int page,
+                             @RequestParam(required = false) ProjectService.ShortsWorkflow workflow) {
+        return projects.list(ProjectController.owner(token), page, KIND, workflow);
     }
 
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
     ProjectService.Project create(@AuthenticationPrincipal Jwt token, @Valid @RequestBody Create request) {
-        return projects.create(ProjectController.owner(token), request.title(), KIND);
+        return projects.create(ProjectController.owner(token), request.title(), KIND, request.workflow());
     }
 
     @GetMapping("/{id}")
@@ -134,8 +135,11 @@ class ShortsController {
     MediaService.Photo source(@AuthenticationPrincipal Jwt token, @PathVariable UUID id,
                               @RequestParam String name, @RequestParam(defaultValue = "false") boolean moderationConsent,
                               HttpServletRequest request) throws IOException {
-        return media.upload(ProjectController.owner(token), id, name, request.getContentLengthLong(),
-                request.getInputStream(), KIND, moderationConsent);
+        UUID owner = ProjectController.owner(token);
+        if (projects.shortsWorkflow(owner, id) == ProjectService.ShortsWorkflow.LINK) {
+            throw ApiError.invalid("영상 링크 프로젝트에서는 링크로 원본을 가져와 주세요.");
+        }
+        return media.upload(owner, id, name, request.getContentLengthLong(), request.getInputStream(), KIND, moderationConsent);
     }
 
     @DeleteMapping("/{id}")

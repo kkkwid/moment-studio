@@ -67,8 +67,8 @@
 
 ## PHASE 3 편집
 
-- `GET /projects/{id}/edit-plan`은 편집본 `{revision,plan,sources}`을 조회한다. 편집본이 없으면 revision은 0이며 plan은 null이다.
-- `PUT /projects/{id}/edit-plan`은 `{revision,plan}`을 받는다. 저장 시 번호를 올린다. 다른 수정이 먼저 저장됐으면 409를 반환한다.
+- `GET /projects/{id}/edit-plan`은 편집본 `{revision,plan,sources,template}`을 조회한다. 편집본이 없으면 revision은 0이며 plan은 null이다.
+- `PUT /projects/{id}/edit-plan`은 `{revision,plan,template?}`을 받는다. 출력과 스타일만 저장할 때 `plan.scenes`는 빈 배열이어도 된다. 저장 시 번호를 올린다. 다른 수정이 먼저 저장됐으면 409를 반환한다.
 - `POST /projects/{id}/render-edit`는 저장된 `{revision}`을 받아 202 작업을 반환한다. 작업에 편집본을 복사해 이후 수정으로부터 분리한다. 실패 후 재요청에는 접수 당시의 설정을 적용한다.
 - 편집본에는 `aspect,quality,fit,music,musicVolume,originalVolume,scenes`가 있다. 장면은 `sourceId,start,length,caption,tone,motion,transition`이며 start와 length의 단위는 0.1초다.
 - 원본 목록은 `id,label,format,durationMs,audio`를 제공한다. 업로드 및 묶음 한도는 기존 사진과 동영상을 함께 집계한다. 작업 응답의 `durationMs`는 정밀한 출력 길이를, 기존 `seconds`는 올림한 초를 표시한다.
@@ -123,6 +123,8 @@
 `POST /api/v1/projects/{id}/edit-plan/suggest-ai`는 위 요청에 `instruction`(최대 500자) 및 `consent: true`를 추가한다. 응답은 `origin`, `reason`, `suggestion`을 포함한다. 응답의 `origin`은 OPENAI 또는 TEMPLATE이다.
 
 `GET /admin/media-reviews?page=0`은 관리자에게 차단 기록을 반환한다. `POST /admin/media-reviews/{id}/decision`은 `{approve,reason}`으로 재검토를 마친다. 재등록 승인은 회원·프로젝트·파일 해시가 일치하는 요청에 7일 내 한 번 적용되며, 차단 원본은 보관하지 않는다.
+
+관리자 Shorts Studio의 프로젝트 생성은 선택 필드 `workflow`에 `UPLOAD` 또는 `LINK`를 받는다. 목록은 같은 값으로 필터링할 수 있고 상세에 작업 유형을 반환한다.
 
 관리자 Shorts Studio의 `POST /admin/shorts/projects/{id}/link`는 `{url,rightsConfirmed,moderationConsent}`로 출처 링크 또는 허용된 직접 원본을 등록한다. `GET /admin/shorts/prompt-videos`는 설정 상태와 본인 작업을, `POST`는 `{prompt,aspect,consent,seconds?}`를 받아 202를 반환한다. `seconds`는 8·30·45·60 중 하나이며 기본값은 8이다. 작업에는 `seconds,totalScenes,completedScenes`가 포함되고 장면을 연결할 때 상태는 `ASSEMBLING`이다. 완료한 본인 작업은 `GET /admin/shorts/prompt-videos/{id}/download`로 내려받는다.
 

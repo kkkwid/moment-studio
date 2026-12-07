@@ -67,7 +67,9 @@ class ShortsLinks {
     }
 
     Result register(UUID owner, UUID id, Request request) {
-        projects.get(owner, id, ShortsStudio.KIND);
+        if (projects.shortsWorkflow(owner, id) == ProjectService.ShortsWorkflow.UPLOAD) {
+            throw ApiError.invalid("영상 링크는 링크 하이라이트 프로젝트에서 등록해 주세요.");
+        }
         var uri = parse(request.url().strip());
         var platform = platform(uri);
         if (platform != null) {

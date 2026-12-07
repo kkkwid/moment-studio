@@ -730,6 +730,29 @@ class AuthenticationTest {
     }
 
     @Test
+    void shortsWorkflowsListSeparatelyAndEnforceTheirInput() throws Exception {
+        String root = "/admin/shorts/projects";
+        String token = admin.access();
+        var file = body(expect(request("POST", root, Map.of("title", "파일 작업", "rightsConfirmed", true, "workflow", "UPLOAD"),
+                token, null, false), 201)).path("id").asText();
+        var link = body(expect(request("POST", root, Map.of("title", "링크 작업", "rightsConfirmed", true, "workflow", "LINK"),
+                token, null, false), 201)).path("id").asText();
+        var uploads = body(expect(request("GET", root + "?workflow=UPLOAD", null, token, null, false), 200));
+        var links = body(expect(request("GET", root + "?workflow=LINK", null, token, null, false), 200));
+        assertThat(uploads.path("items").toString()).contains(file).doesNotContain(link);
+        assertThat(links.path("items").toString()).contains(link).doesNotContain(file);
+        var reference = Map.of("url", "https://youtu.be/abcd1234XYZ", "rightsConfirmed", true);
+        expect(request("POST", root + "/" + file + "/link", reference, token, null, false), 400);
+        expect(request("POST", root + "/" + link + "/link", reference, token, null, false), 200);
+        expect(http.send(upload(root + "/" + link + "/source", photo(0xff112233), token),
+                HttpResponse.BodyHandlers.ofString()), 400);
+        var detail = body(expect(request("GET", root + "/" + link, null, token, null, false), 200));
+        assertThat(detail.path("workflow").asText()).isEqualTo("LINK");
+        assertThat(detail.path("source").isNull()).isTrue();
+        assertThat(detail.path("reference").path("platform").asText()).isEqualTo("YOUTUBE");
+    }
+
+    @Test
     void mediaReviewRequiresAdminAndAllowsOneIdenticalUpload() throws Exception {
         String memberLogin = newLogin();
         approved(memberLogin);
@@ -1415,6 +1438,25 @@ class AuthenticationTest {
     }
 
     @Test
+    void savesOutputAndTemplateWithoutScenesButRejectsRenderingEmptyDraft() throws Exception {
+        String token = admin.access();
+        String base = project(token, "출력 설정 저장");
+        var plan = editPlan(List.of());
+        String editPath = base + "/edit-plan";
+        var saved = body(expect(request("PUT", editPath, Map.of("revision", 0, "plan", plan, "template", "TRAVEL"),
+                token, null, false), 200));
+        assertThat(saved.path("revision").asInt()).isEqualTo(1);
+        assertThat(saved.path("template").asText()).isEqualTo("TRAVEL");
+        assertThat(saved.path("plan").path("scenes").isEmpty()).isTrue();
+        var reloaded = body(expect(request("GET", editPath, null, token, null, false), 200));
+        assertThat(reloaded.path("template").asText()).isEqualTo("TRAVEL");
+        assertThat(reloaded.path("plan").path("quality").asText()).isEqualTo("FHD");
+        assertThat(reloaded.path("plan").path("aspect").asText()).isEqualTo("PORTRAIT");
+        storedSource(base, photo(0xff002299), token);
+        expect(request("POST", base + "/render-edit", Map.of("revision", 1), token, null, false), 400);
+    }
+
+    @Test
     void rendersTwoPhotosToAnOwnedStreamableMp4() throws Exception {
         String login = newLogin();
         String member = approved(login);
@@ -1465,8 +1507,8 @@ class AuthenticationTest {
         var metadata = json.readTree(ffprobe.getInputStream().readAllBytes());
         var stream = metadata.path("streams").get(0);
         assertThat(stream.path("codec_name").asText()).isEqualTo("h264");
-        assertThat(stream.path("width").asInt()).isEqualTo(720);
-        assertThat(stream.path("height").asInt()).isEqualTo(1280);
+        assertThat(stream.path("width").asInt()).isEqualTo(1080);
+        assertThat(stream.path("height").asInt()).isEqualTo(1920);
         assertThat(stream.path("nb_frames").asInt()).isEqualTo(120);
         assertThat(metadata.path("format").path("duration").asDouble()).isEqualTo(4.0);
         status(member, "SUSPENDED", "영상 세션 검증", 200);
