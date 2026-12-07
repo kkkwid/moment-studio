@@ -418,6 +418,9 @@ test('관리자가 프롬프트 숏폼 길이를 고르고 장면별 예약에 �
   await page.getByRole('link', { name: 'Shorts Studio', exact: true }).click()
   await page.getByLabel('영상 프롬프트', { exact: true }).fill('파도가 밀려오는 해변')
   await page.getByRole('checkbox', { name: /1장면의 생성 비용/ }).check()
+  await page.getByLabel('생성 영상 길이').selectOption('30-low')
+  await expect(page.getByLabel('화면 자막', { exact: true })).toBeVisible()
+  await expect(page.getByRole('checkbox', { name: /1장면의 생성 비용/ })).not.toBeChecked()
   await page.getByLabel('생성 영상 길이').selectOption('45')
   const create = page.getByRole('button', { name: '프롬프트 영상 생성' })
   await expect(create).toBeDisabled()
@@ -428,4 +431,37 @@ test('관리자가 프롬프트 숏폼 길이를 고르고 장면별 예약에 �
   expect((await request).postDataJSON()).toEqual({ prompt: '파도가 밀려오는 해변', aspect: '9:16', seconds: 45, consent: true })
   await expect(page.getByText('장면 연결 중')).toBeVisible()
   await expect(page.getByText('장면 6/6 완료')).toBeVisible()
+})
+
+test('완성된 숏폼에서 장면 번호와 새 프롬프트로 재생성을 요청', async ({ page }) => {
+  await loginAdministrator(page)
+  await page.getByRole('link', { name: '관리자', exact: true }).click()
+  const original = {
+    id: 'original-render', status: 'COMPLETED', aspect: '9:16', seconds: 30,
+    totalScenes: 4, completedScenes: 4, errorCode: null, expiresAt: '2099-12-07T00:00:00Z',
+    createdAt: '2026-12-07T00:00:00Z', mode: 'FULL', canRegenerate: true,
+  }
+  let requested = false
+  await page.route('**/api/v1/admin/shorts/prompt-videos?*', (route) => route.fulfill({
+    json: { enabled: true, hasMore: false, items: requested ? [{
+      ...original, id: 'revised-render', status: 'ASSEMBLING', replacementScene: 2,
+      completedScenes: 1, canRegenerate: false,
+    }, original] : [original] },
+  }))
+  await page.route('**/api/v1/admin/shorts/prompt-videos/original-render/scenes/2/regenerate', (route) => {
+    requested = true
+    return route.fulfill({ status: 202, json: {} })
+  })
+  await page.getByRole('link', { name: 'Shorts Studio', exact: true }).click()
+  await page.getByRole('button', { name: '장면 다시 생성' }).click()
+  await page.getByLabel('다시 만들 장면').selectOption('2')
+  await page.getByLabel('장면 프롬프트').fill('해 질 무렵의 바다')
+  const submit = page.getByRole('button', { name: '선택 장면 재생성' })
+  await expect(submit).toBeDisabled()
+  await page.getByRole('checkbox', { name: /장면 한 개의 생성 비용/ }).check()
+  const request = page.waitForRequest((request) => request.url().endsWith('/scenes/2/regenerate'))
+  await submit.click()
+  expect((await request).postDataJSON()).toEqual({ prompt: '해 질 무렵의 바다', consent: true })
+  await expect(page.getByText('2번 장면 재생성 · 1/1 완료')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'MP4 다운로드' })).toBeVisible()
 })
