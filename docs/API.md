@@ -53,6 +53,7 @@
 | GET | /videos/{id}/preview | 200 또는 206 MP4, HTTP Range 지원 |
 | GET | /videos/{id}/download | MP4 본문과 attachment 헤더 |
 | DELETE | /videos/{id} | 204 |
+| GET | /users/me/media-moderation | 200 `{enabled}`. 원본 업로드의 검사 전송 동의 요구 여부. |
 | GET | /users/me/policy | 200 `{administratorExemption,limits}` |
 | GET | /users/me/usage | 200 `{storageBytes,dailyRenders,monthlyRenders}` |
 | GET / PUT | /admin/policies/video | 200 기본 한도 객체, ROLE_ADMIN |
@@ -61,6 +62,8 @@
 프로젝트 필드는 `id,title,createdAt,updatedAt`이다. 사진은 `id,label,bytes,format,expiresAt`이며, 작업은 `id,projectId,status,seconds,aspect,createdAt,startedAt,finishedAt,errorCode,processedPhotos,totalPhotos,expiresAt`이다. 완료 MP4와 작업은 같은 ID를 사용한다. 비율은 `LANDSCAPE`, `PORTRAIT`, `SQUARE`를 지원한다.
 
 한도 필드는 `maxFiles,maxUploadBytes,maxDurationSeconds,dailyRenders,monthlyRenders,maxStorageBytes`이다. 회원별 설정의 `null`은 기본 정책 상속을 뜻한다. 관리자 본인의 정책 조회에서는 `administratorExemption=true`와 `limits=null`을 반환한다. 미리보기와 다운로드는 소유자 Bearer 토큰 또는 해당 파일용 쿠키를 사용한다. 다른 회원의 프로젝트·작업·영상은 404를 반환한다. 업로드도 Bearer 필수다. 한도 초과는 422, 파일 크기는 413, 파일 형식은 415, 업로드/렌더 슬롯 포화는 429, 저장 공간 확보 실패는 507이다.
+
+검사 기능이 켜져 있으면 일반 미디어와 Shorts 원본 업로드는 쿼리에 `moderationConsent=true`를 전송해야 한다. 미동의 또는 콘텐츠 차단은 422, 검사 키 누락·프레임 추출 실패·검사 API 장애는 503이다. 두 경우 모두 업로드는 프로젝트에 등록되지 않는다.
 
 ## PHASE 3 편집
 

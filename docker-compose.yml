@@ -30,6 +30,8 @@ services:
       DB_URL: jdbc:postgresql://postgres:5432/${DB_NAME:-moment}
       DB_USERNAME: ${DB_USERNAME:-moment}
       DB_PASSWORD: ${DB_PASSWORD:?Run scripts/init-local.sh first}
+      MOMENT_MODERATION_ENABLED: ${MEDIA_MODERATION_ENABLED:-false}
+      MOMENT_MODERATION_KEY: ${OPENAI_MODERATION_API_KEY:-}
       MOMENT_AI_KEY: ${OPENAI_API_KEY:-}
       MOMENT_AI_REQUEST_RESERVE_KRW: ${OPENAI_REQUEST_RESERVE_KRW:-0}
       JWT_SECRET: ${JWT_SECRET:?Run scripts/init-local.sh first}

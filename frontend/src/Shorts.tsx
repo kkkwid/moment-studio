@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { MediaModerationConsent, useMediaModeration } from './MediaModeration'
 import type { FormEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowLeft, FolderOpen } from 'lucide-react'
@@ -87,6 +88,7 @@ function ShortsProject({ accountId, id }: { accountId: string; id: string }) {
   const client = useQueryClient()
   const navigate = useNavigate()
   const key = ['shorts-project', accountId, id]
+  const moderation = useMediaModeration(accountId)
   const [progress, setProgress] = useState(0)
   const [cuts, setCuts] = useState<DraftCut[]>([])
   const [settings, setSettings] = useState(defaultSettings)
@@ -101,7 +103,7 @@ function ShortsProject({ accountId, id }: { accountId: string; id: string }) {
     mutationFn: async (file: File) => {
       setProgress(0)
       await api.post(path + '/source', file, {
-        params: { name: file.name }, headers: { 'Content-Type': 'application/octet-stream' }, timeout: 300_000,
+        params: { name: file.name, moderationConsent: moderation.consent }, headers: { 'Content-Type': 'application/octet-stream' }, timeout: 300_000,
         onUploadProgress: ({ progress }) => setProgress(Math.round((progress ?? 0) * 100)),
       })
     },
@@ -184,11 +186,12 @@ function ShortsProject({ accountId, id }: { accountId: string; id: string }) {
             </div> : <form className="shorts-form" onSubmit={(event) => {
               event.preventDefault()
               const file = new FormData(event.currentTarget).get('source')
-              if (file instanceof File && file.size) upload.mutate(file)
+              if (moderation.canUpload && file instanceof File && file.size) upload.mutate(file)
             }}>
               <p className="intro">MP4, MOV, MKV, WEBM · 최대 256 MiB · 30초~30분</p>
               <Field label="원본 동영상 선택" name="source" type="file" accept=".mp4,.mov,.mkv,.webm" required disabled={busy} />
-              <button className="button primary" disabled={busy}>원본 업로드</button>
+              <MediaModerationConsent moderation={moderation} busy={upload.isPending} />
+              <button className="button primary" disabled={busy || !moderation.canUpload}>원본 업로드</button>
               {upload.isPending && <progress aria-label="원본 업로드 진행률" value={progress} max={100} />}
             </form>}
             <Notice>{upload.error && errorMessage(upload.error)}</Notice>

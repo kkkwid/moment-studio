@@ -127,6 +127,7 @@ test('390px 모바일 화면에서 폼, 비밀번호 표시, 테마 전환', asy
 test('파일 선택과 이미지 붙여넣기로 MP4를 만들고 다운로드', async ({ context, page }) => {
   await loginAdministrator(page)
   await context.grantPermissions(['clipboard-read', 'clipboard-write'])
+  await page.route('**/users/me/media-moderation', (route) => route.fulfill({ json: { enabled: true } }))
 
   const title = 'MP4 테스트 ' + randomBytes(5).toString('hex')
   await page.getByRole('link', { name: '프로젝트', exact: true }).click()
@@ -145,6 +146,11 @@ test('파일 선택과 이미지 붙여넣기로 MP4를 만들고 다운로드',
     return canvas.toDataURL('image/jpeg').split(',')[1]
   })
   const picker = page.getByLabel('원본 선택')
+  const moderationConsent = page.getByRole('checkbox', { name: /업로드 검사를 위해/ })
+  await expect(moderationConsent).toBeVisible()
+  await expect(picker).toBeDisabled()
+  await moderationConsent.check()
+  await expect(picker).toBeEnabled()
   await picker.setInputFiles({ name: 'sunset.jpg', mimeType: 'image/jpeg', buffer: Buffer.from(jpg, 'base64') })
   await expect(page.getByText('sunset.jpg', { exact: true })).toBeVisible()
 
@@ -172,6 +178,7 @@ test('파일 선택과 이미지 붙여넣기로 MP4를 만들고 다운로드',
     && response.request().method() === 'POST')
   await page.keyboard.press('ControlOrMeta+V')
   const pasted = await uploaded
+  expect(new URL(pasted.url()).searchParams.get('moderationConsent')).toBe('true')
   expect(pasted.status()).toBe(201)
   const image = await pasted.json() as { label: string; format: string }
   expect(image.format).toBe('png')

@@ -91,10 +91,29 @@ class RepresentativeFrames {
 
     private Frame capture(EditPlan.Source source, int timeMs, long deadline) throws IOException, InterruptedException {
         Path input = storage.photo(source.id());
+        return new Frame(source.id(), timeMs,
+                jpeg(input, source.format(), source.durationMs() != null, timeMs, deadline));
+    }
+
+    List<byte[]> forModeration(VideoStorage.Staged staged) throws IOException, InterruptedException {
+        long deadline = System.nanoTime() + TIME_LIMIT.toNanos();
+        var media = staged.media();
+        Integer duration = media.durationMs();
+        if (duration == null || duration < 1_000) {
+            return List.of(jpeg(staged.path(), media.format(), duration != null, 0, deadline));
+        }
+        var samples = new ArrayList<byte[]>(5);
+        for (int percent : List.of(10, 30, 50, 70, 90)) {
+            samples.add(jpeg(staged.path(), media.format(), true, duration * percent / 100, deadline));
+        }
+        return samples;
+    }
+
+    private byte[] jpeg(Path input, String format, boolean video, int timeMs, long deadline)
+            throws IOException, InterruptedException {
         if (!Files.isRegularFile(input)) throw new IOException("Source unavailable");
         Path directory = null;
         try {
-            String format = source.format();
             if ("heic".equals(format)) {
                 directory = Files.createTempDirectory(settings.storage().toAbsolutePath().resolve("staging"), "ai-still-");
                 input = inspector.heif(input, directory.resolve("still.jpg"), remaining(deadline), () -> {});
@@ -102,7 +121,7 @@ class RepresentativeFrames {
             }
             var args = new ArrayList<>(List.of(settings.ffmpeg(), "-nostdin", "-v", "error", "-filter_threads", "1",
                     "-protocol_whitelist", "file", "-threads", "1", "-max_pixels", Long.toString(ResourceGuard.MAX_PHOTO_PIXELS)));
-            if (source.durationMs() == null) {
+            if (!video) {
                 args.addAll(List.of("-f", "image2", "-pattern_type", "none", "-c:v", "png".equals(format) ? "png" : "mjpeg"));
             } else {
                 args.addAll(SourceInspector.containerInput(format));
@@ -113,7 +132,7 @@ class RepresentativeFrames {
                     "-threads", "1", "-c:v", "mjpeg", "-q:v", "8", "-f", "image2pipe", "pipe:1"));
             byte[] jpeg = MediaProcess.run(args, input.getParent(), remaining(deadline), () -> {});
             if (jpeg.length == 0) throw new IOException("Frame unavailable");
-            return new Frame(source.id(), timeMs, jpeg);
+            return jpeg;
         } finally {
             if (directory != null) {
                 try (var entries = Files.newDirectoryStream(directory)) {

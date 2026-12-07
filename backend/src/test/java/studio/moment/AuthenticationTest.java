@@ -44,6 +44,7 @@ class AuthenticationTest {
 
     private static final java.util.concurrent.atomic.AtomicReference<String> AI_RESPONSE = new java.util.concurrent.atomic.AtomicReference<>();
     private static final java.util.concurrent.atomic.AtomicReference<String> AI_REQUEST = new java.util.concurrent.atomic.AtomicReference<>();
+    private static final java.util.concurrent.atomic.AtomicReference<String> MODERATION_REQUEST = new java.util.concurrent.atomic.AtomicReference<>();
     private static com.sun.net.httpserver.HttpServer aiServer;
 
     @DynamicPropertySource
@@ -62,9 +63,28 @@ class AuthenticationTest {
                 exchange.getResponseBody().write(data);
             }
         });
+        aiServer.createContext("/moderations", exchange -> {
+            try (exchange) {
+                var request = new ObjectMapper().readTree(exchange.getRequestBody());
+                MODERATION_REQUEST.set(request.toString());
+                String name = request.path("input").path(0).path("text").asText();
+                if (name.equals("review-unavailable.png")) {
+                    exchange.sendResponseHeaders(503, -1);
+                    return;
+                }
+                var categories = Map.of("sexual", name.equals("review-block.png"), "sexual/minors", false,
+                        "illicit", name.equals("review-block.mp4"), "illicit/violent", false, "violence/graphic", false);
+                byte[] response = new ObjectMapper().writeValueAsBytes(Map.of("results", List.of(Map.of("categories", categories))));
+                exchange.sendResponseHeaders(200, response.length);
+                exchange.getResponseBody().write(response);
+            }
+        });
         aiServer.start();
         registry.add("moment.ai.key", () -> UUID.randomUUID().toString());
         registry.add("moment.ai.request-reserve-krw", () -> "100");
+        registry.add("moment.moderation.enabled", () -> true);
+        registry.add("moment.moderation.key", () -> UUID.randomUUID().toString());
+        registry.add("moment.moderation.endpoint", () -> "http://127.0.0.1:" + aiServer.getAddress().getPort() + "/moderations");
         registry.add("moment.ai.endpoint", () -> "http://127.0.0.1:" + aiServer.getAddress().getPort() + "/responses");
         var database = new PostgreSQLContainer<>("postgres:17-alpine");
         database.start();
@@ -398,6 +418,40 @@ class AuthenticationTest {
             assertThat(video.path("durationMs").asInt()).isEqualTo(2000);
             assertThat(video.path("audio").asBoolean()).isTrue();
         }
+    }
+
+    @Test
+    void mediaModerationRequiresConsentAndPreventsBlockedOrUncheckedUploads() throws Exception {
+        String token = admin.access();
+        String media = project(token, "콘텐츠 검사") + "/media";
+        var policy = body(expect(request("GET", "/users/me/media-moderation", null, token, null, false), 200));
+        assertThat(policy.path("enabled").asBoolean()).isTrue();
+        byte[] photo = photo(0xff6a7b8c);
+        MODERATION_REQUEST.set(null);
+        var consent = body(expect(http.send(upload(media, photo, token, "review-block.png", false),
+                HttpResponse.BodyHandlers.ofString()), 422));
+        assertThat(consent.path("code").asText()).isEqualTo("MEDIA_MODERATION_CONSENT_REQUIRED");
+        assertThat(MODERATION_REQUEST.get()).isNull();
+
+        var blocked = body(expect(http.send(upload(media, photo, token, "review-block.png", true),
+                HttpResponse.BodyHandlers.ofString()), 422));
+        assertThat(blocked.path("code").asText()).isEqualTo("MEDIA_CONTENT_BLOCKED");
+        var reviewed = json.readTree(MODERATION_REQUEST.get());
+        assertThat(reviewed.path("model").asText()).isEqualTo("omni-moderation-latest");
+        assertThat(reviewed.path("input").size()).isEqualTo(2);
+        assertThat(reviewed.path("input").path(1).path("image_url").path("url").asText()).startsWith("data:image/jpeg;base64,");
+
+        var blockedVideo = body(expect(http.send(upload(media, movie("mp4"), token, "review-block.mp4", true),
+                HttpResponse.BodyHandlers.ofString()), 422));
+        assertThat(blockedVideo.path("code").asText()).isEqualTo("MEDIA_CONTENT_BLOCKED");
+        assertThat(json.readTree(MODERATION_REQUEST.get()).path("input").size()).isEqualTo(6);
+
+        var unavailable = body(expect(http.send(upload(media, photo, token, "review-unavailable.png", true),
+                HttpResponse.BodyHandlers.ofString()), 503));
+        assertThat(unavailable.path("code").asText()).isEqualTo("MEDIA_MODERATION_UNAVAILABLE");
+        assertThat(body(expect(request("GET", media, null, token, null, false), 200)).path("items").size()).isZero();
+        expect(http.send(upload(media, photo, token), HttpResponse.BodyHandlers.ofString()), 201);
+        assertThat(body(expect(request("GET", media, null, token, null, false), 200)).path("items").size()).isEqualTo(1);
     }
 
     private static byte[] movie(String format) throws Exception {
@@ -1095,7 +1149,12 @@ class AuthenticationTest {
     }
 
     private HttpRequest upload(String path, byte[] bytes, String bearer) {
-        return HttpRequest.newBuilder(uri(path + "?name=upload.png")).header("Authorization", "Bearer " + bearer)
+        return upload(path, bytes, bearer, "upload.png", true);
+    }
+
+    private HttpRequest upload(String path, byte[] bytes, String bearer, String name, boolean moderationConsent) {
+        return HttpRequest.newBuilder(uri(path + "?name=" + name + "&moderationConsent=" + moderationConsent))
+                .header("Authorization", "Bearer " + bearer)
                 .header("Content-Type", "application/octet-stream").POST(HttpRequest.BodyPublishers.ofByteArray(bytes)).build();
     }
 
