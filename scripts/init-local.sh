@@ -24,5 +24,7 @@ ADMIN_LOGIN_ID=studio-admin
 ADMIN_EMAIL=admin@example.test
 ADMIN_PASSWORD=$admin_password
 COOKIE_SECURE=false
+# YouTube와 네이버 TV 페이지는 출처 등록을 지원합니다.
+SHORTS_IMPORT_HOSTS=videos.pexels.com,cdn.pixabay.com,upload.wikimedia.org
 CONFIG
 printf '%s\n' '.env.local을 생성했습니다. 첫 로그인에는 파일의 ADMIN_LOGIN_ID와 ADMIN_PASSWORD를 사용하세요.'

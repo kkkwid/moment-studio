@@ -10,6 +10,7 @@ services:
     stop_grace_period: 45s
     environment:
       SPRING_PROFILES_ACTIVE: prod
+      MOMENT_SHORTS_IMPORT_HOSTS: ${SHORTS_IMPORT_HOSTS:-}
       COOKIE_SECURE: "true"
       CORS_ALLOWED_ORIGINS: ""
   frontend:

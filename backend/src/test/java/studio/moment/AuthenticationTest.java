@@ -730,6 +730,29 @@ class AuthenticationTest {
     }
 
     @Test
+    void shortsWorkflowsListSeparatelyAndEnforceTheirInput() throws Exception {
+        String root = "/admin/shorts/projects";
+        String token = admin.access();
+        var file = body(expect(request("POST", root, Map.of("title", "파일 작업", "rightsConfirmed", true, "workflow", "UPLOAD"),
+                token, null, false), 201)).path("id").asText();
+        var link = body(expect(request("POST", root, Map.of("title", "링크 작업", "rightsConfirmed", true, "workflow", "LINK"),
+                token, null, false), 201)).path("id").asText();
+        var uploads = body(expect(request("GET", root + "?workflow=UPLOAD", null, token, null, false), 200));
+        var links = body(expect(request("GET", root + "?workflow=LINK", null, token, null, false), 200));
+        assertThat(uploads.path("items").toString()).contains(file).doesNotContain(link);
+        assertThat(links.path("items").toString()).contains(link).doesNotContain(file);
+        var reference = Map.of("url", "https://youtu.be/abcd1234XYZ", "rightsConfirmed", true);
+        expect(request("POST", root + "/" + file + "/link", reference, token, null, false), 400);
+        expect(request("POST", root + "/" + link + "/link", reference, token, null, false), 200);
+        expect(http.send(upload(root + "/" + link + "/source", photo(0xff112233), token),
+                HttpResponse.BodyHandlers.ofString()), 400);
+        var detail = body(expect(request("GET", root + "/" + link, null, token, null, false), 200));
+        assertThat(detail.path("workflow").asText()).isEqualTo("LINK");
+        assertThat(detail.path("source").isNull()).isTrue();
+        assertThat(detail.path("reference").path("platform").asText()).isEqualTo("YOUTUBE");
+    }
+
+    @Test
     void mediaReviewRequiresAdminAndAllowsOneIdenticalUpload() throws Exception {
         String memberLogin = newLogin();
         approved(memberLogin);
