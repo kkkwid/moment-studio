@@ -399,3 +399,33 @@ test('템플릿 제안을 미리 확인한 뒤 타임라인에 적용하고 저�
   await page.getByRole('button', { name: '편집한 영상 생성' }).click()
   await expect(page.getByText('생성 완료', { exact: true })).toBeVisible({ timeout: 30_000 })
 })
+
+test('관리자가 프롬프트 숏폼 길이를 고르고 장면별 예약에 동의', async ({ page }) => {
+  await loginAdministrator(page)
+  await page.getByRole('link', { name: '관리자', exact: true }).click()
+  let created = false
+  await page.route('**/api/v1/admin/shorts/prompt-videos*', async (route) => {
+    if (route.request().method() === 'POST') {
+      created = true
+      await route.fulfill({ status: 202, json: {} })
+    } else {
+      await route.fulfill({ json: { enabled: true, hasMore: false, items: created ? [{
+        id: 'synthetic-render', status: 'ASSEMBLING', aspect: '9:16', seconds: 45,
+        totalScenes: 6, completedScenes: 6, errorCode: null, expiresAt: null, createdAt: '2026-12-07T00:00:00Z',
+      }] : [] } })
+    }
+  })
+  await page.getByRole('link', { name: 'Shorts Studio', exact: true }).click()
+  await page.getByLabel('영상 프롬프트', { exact: true }).fill('파도가 밀려오는 해변')
+  await page.getByRole('checkbox', { name: /1장면의 생성 비용/ }).check()
+  await page.getByLabel('생성 영상 길이').selectOption('45')
+  const create = page.getByRole('button', { name: '프롬프트 영상 생성' })
+  await expect(create).toBeDisabled()
+  await page.getByRole('checkbox', { name: /6장면의 생성 비용/ }).check()
+  const request = page.waitForRequest((request) =>
+    request.url().endsWith('/api/v1/admin/shorts/prompt-videos') && request.method() === 'POST')
+  await create.click()
+  expect((await request).postDataJSON()).toEqual({ prompt: '파도가 밀려오는 해변', aspect: '9:16', seconds: 45, consent: true })
+  await expect(page.getByText('장면 연결 중')).toBeVisible()
+  await expect(page.getByText('장면 6/6 완료')).toBeVisible()
+})
