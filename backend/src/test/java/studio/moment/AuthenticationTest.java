@@ -516,6 +516,10 @@ class AuthenticationTest {
         String token = admin.access();
         var input = Map.of("prompt", "저녁 하늘과 잔잔한 파도", "aspect", "9:16", "consent", true);
         expect(request("POST", path, input, member, null, false), 403);
+        expect(request("POST", path, Map.of("prompt", "저녁 하늘", "aspect", "9:16", "seconds", 30,
+                "mode", "LOW_COST", "caption", "바닷가", "consent", true), member, null, false), 403);
+        expect(request("POST", path + "/" + UUID.randomUUID() + "/scenes/1/regenerate",
+                Map.of("prompt", "밝은 하늘", "consent", true), member, null, false), 403);
         expect(request("POST", path, Map.of("prompt", "파도", "aspect", "9:16", "consent", false), token, null, false), 400);
         expect(request("POST", path, input, token, null, false), 422);
 
@@ -588,6 +592,67 @@ class AuthenticationTest {
                     .isCloseTo(30, org.assertj.core.data.Offset.offset(0.08));
             assertThat(metadata.path("streams").get(0).path("width").asInt()).isEqualTo(720);
             assertThat(metadata.path("streams").get(0).path("height").asInt()).isEqualTo(1280);
+
+            assertThat(finished.path("canRegenerate").asBoolean()).isTrue();
+            VEO_SUBMISSIONS.clear();
+            VEO_VIDEO.set(movie("mp4", "8", "red"));
+            promptBudget(777);
+            var replaced = body(expect(request("POST", path + "/" + id + "/scenes/2/regenerate",
+                    Map.of("prompt", "새벽의 다른 장면", "consent", true), token, null, false), 202));
+            String replacementId = replaced.path("id").asText();
+            assertThat(replacementId).isNotEqualTo(id);
+            assertThat(replaced.path("replacementScene").asInt()).isEqualTo(2);
+            var revised = awaitPromptVideo(path, replacementId, token);
+            assertThat(revised.path("status").asText()).isEqualTo("COMPLETED");
+            assertThat(revised.path("completedScenes").asInt()).isEqualTo(1);
+            assertThat(VEO_SUBMISSIONS).singleElement().asString().contains("새벽의 다른 장면");
+            var revisedDownload = http.send(HttpRequest.newBuilder(uri(path + "/" + replacementId + "/download"))
+                    .header("Authorization", "Bearer " + token).GET().build(), HttpResponse.BodyHandlers.ofByteArray());
+            assertThat(revisedDownload.statusCode()).isEqualTo(200);
+            var revisedFile = java.nio.file.Files.createTempFile(TEST_STORAGE, "revised-", ".mp4");
+            java.nio.file.Files.write(revisedFile, revisedDownload.body());
+            assertThat(inspectOutput(revisedFile).path("format").path("duration").asDouble())
+                    .isCloseTo(30, org.assertj.core.data.Offset.offset(0.08));
+            assertFrameColor(revisedFile, "2", false);
+            assertFrameColor(revisedFile, "9", true);
+            assertFrameColor(revisedFile, "17", false);
+            var original = http.send(HttpRequest.newBuilder(uri(path + "/" + id + "/download"))
+                    .header("Authorization", "Bearer " + token).GET().build(), HttpResponse.BodyHandlers.ofByteArray());
+            assertThat(original.body()).isEqualTo(response.body());
+        } finally {
+            clearPromptBudget();
+        }
+    }
+
+    @Test
+    void lowCostPromptCreatesThirtySecondsWithOneProviderCall() throws Exception {
+        String path = "/admin/shorts/prompt-videos";
+        String token = admin.access();
+        var input = Map.of("prompt", "해 질 무렵 바닷가", "aspect", "9:16", "seconds", 30,
+                "mode", "LOW_COST", "caption", "오늘도 수고했어요", "consent", true);
+        VEO_SUBMISSIONS.clear();
+        VEO_DONE.set(true);
+        VEO_VIDEO.set(movie("mp4", "8"));
+        promptBudget(777);
+        try {
+            var created = body(expect(request("POST", path, input, token, null, false), 202));
+            String id = created.path("id").asText();
+            assertThat(created.path("totalScenes").asInt()).isEqualTo(1);
+            assertThat(created.path("mode").asText()).isEqualTo("LOW_COST");
+            var finished = awaitPromptVideo(path, id, token);
+            assertThat(finished.path("status").asText()).isEqualTo("COMPLETED");
+            assertThat(finished.path("completedScenes").asInt()).isEqualTo(1);
+            assertThat(VEO_SUBMISSIONS).singleElement().asString()
+                    .contains("해 질 무렵 바닷가").doesNotContain("오늘도 수고했어요");
+            assertThat(jdbc.queryForObject("select caption_ciphertext is null from tb_prompt_video where id=?",
+                    Boolean.class, UUID.fromString(id))).isTrue();
+            var response = http.send(HttpRequest.newBuilder(uri(path + "/" + id + "/download"))
+                    .header("Authorization", "Bearer " + token).GET().build(), HttpResponse.BodyHandlers.ofByteArray());
+            assertThat(response.statusCode()).isEqualTo(200);
+            var file = java.nio.file.Files.createTempFile(TEST_STORAGE, "low-cost-", ".mp4");
+            java.nio.file.Files.write(file, response.body());
+            assertThat(inspectOutput(file).path("format").path("duration").asDouble())
+                    .isCloseTo(30, org.assertj.core.data.Offset.offset(0.08));
         } finally {
             clearPromptBudget();
         }
@@ -712,9 +777,13 @@ class AuthenticationTest {
     private static byte[] movie(String format) throws Exception { return movie(format, "2"); }
 
     private static byte[] movie(String format, String seconds) throws Exception {
+        return movie(format, seconds, "blue");
+    }
+
+    private static byte[] movie(String format, String seconds, String color) throws Exception {
         var file = java.nio.file.Files.createTempFile(TEST_STORAGE, "source-", "." + format);
         var process = new ProcessBuilder("ffmpeg", "-nostdin", "-loglevel", "error", "-y",
-                "-f", "lavfi", "-i", "color=c=blue:size=160x120:rate=30",
+                "-f", "lavfi", "-i", "color=c=" + color + ":size=160x120:rate=30",
                 "-f", "lavfi", "-i", "sine=frequency=420:sample_rate=48000",
                 "-t", seconds, "-c:v", "libx264", "-threads", "2", "-c:a", "aac", file.toString())
                 .redirectError(ProcessBuilder.Redirect.DISCARD).start();
@@ -1321,6 +1390,19 @@ class AuthenticationTest {
         var file = java.nio.file.Files.createTempFile(TEST_STORAGE, "edited-", ".mp4");
         java.nio.file.Files.write(file, download.body());
         return file;
+    }
+
+    private static void assertFrameColor(java.nio.file.Path file, String time, boolean red) throws Exception {
+        var process = new ProcessBuilder("ffmpeg", "-nostdin", "-v", "error", "-ss", time, "-i", file.toString(),
+                "-vf", "crop=2:2", "-frames:v", "1", "-threads", "1", "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1")
+                .redirectError(ProcessBuilder.Redirect.DISCARD).start();
+        assertThat(process.waitFor(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+        assertThat(process.exitValue()).isZero();
+        byte[] rgb = process.getInputStream().readAllBytes();
+        assertThat(rgb).hasSize(12);
+        int dominant = (red ? rgb[0] : rgb[2]) & 255;
+        int other = (red ? rgb[2] : rgb[0]) & 255;
+        assertThat(dominant - other).isGreaterThan(100);
     }
 
     private JsonNode inspectOutput(java.nio.file.Path file) throws Exception {
