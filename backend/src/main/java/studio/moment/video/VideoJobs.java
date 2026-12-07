@@ -108,7 +108,7 @@ class VideoJobs {
             scenes.add(new EditPlan.Scene(sources.get(i).id(), 0, lengths[i], "",
                     EditPlan.Tone.ORIGINAL, EditPlan.Motion.STILL, EditPlan.Transition.CUT));
         }
-        var plan = new EditPlan(aspect, EditPlan.Quality.HD, EditPlan.Fit.FIT, EditPlan.Music.NONE, 0, 100, scenes);
+        var plan = new EditPlan(aspect, EditPlan.Quality.FHD, EditPlan.Fit.FIT, EditPlan.Music.NONE, 0, 100, scenes);
         return enqueue(owner, project, planRequest(plan), plan, policy);
     }
 
@@ -118,6 +118,7 @@ class VideoJobs {
         projects.get(owner, project);
         projects.requireIdle(project);
         var plan = plans.requireRevision(project, revision);
+        if (plan.scenes().isEmpty()) throw ApiError.invalid("영상을 생성하려면 장면을 한 개 이상 추가해 주세요.");
         return enqueue(owner, project, planRequest(plan), plan, policy);
     }
 

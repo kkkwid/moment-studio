@@ -35,7 +35,7 @@ type Settings = {
 }
 type LinkSource = { source: Source | null; reference: { platform: string; url: string } | null }
 type Detail = LinkSource & { project: Project; clips: Clip[]; workflow: Workflow | null }
-const defaultSettings: Settings = { aspect: 'PORTRAIT', quality: 'HD', fit: 'CROP' }
+const defaultSettings: Settings = { aspect: 'PORTRAIT', quality: 'FHD', fit: 'CROP' }
 const isActive = (clip: Clip) => clip.status === 'QUEUED' || clip.status === 'RENDERING'
 const available = (clip: Clip) => clip.status === 'COMPLETED' && !!clip.expiresAt && Date.parse(clip.expiresAt) > Date.now()
 const initialCut: DraftCut = { start: '0', length: '30', caption: '' }

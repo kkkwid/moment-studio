@@ -10,7 +10,7 @@ import studio.moment.common.ApiError;
 
 record EditPlan(@NotNull VideoJobs.Aspect aspect, @NotNull Quality quality, @NotNull Fit fit,
                 @NotNull Music music, @Min(0) @Max(100) int musicVolume, @Min(0) @Max(100) int originalVolume,
-                @NotEmpty @Size(max = ResourceGuard.MAX_PROJECT_FILES) List<@NotNull @Valid Scene> scenes) {
+                @NotNull @Size(max = ResourceGuard.MAX_PROJECT_FILES) List<@NotNull @Valid Scene> scenes) {
     enum Quality { HD, FHD }
     enum Fit { FIT, CROP, BLUR }
     enum Music { NONE, AMBIENT, PULSE }

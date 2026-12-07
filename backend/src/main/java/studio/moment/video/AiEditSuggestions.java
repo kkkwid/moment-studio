@@ -86,7 +86,7 @@ class AiEditSuggestions {
         }
         try {
             Suggestion suggestion = reader.readValue(document);
-            if (suggestion == null || !validator.validate(suggestion).isEmpty()) throw invalid();
+            if (suggestion == null || !validator.validate(suggestion).isEmpty() || suggestion.plan().scenes().isEmpty()) throw invalid();
             return suggestion;
         } catch (JsonProcessingException error) {
             throw invalid();

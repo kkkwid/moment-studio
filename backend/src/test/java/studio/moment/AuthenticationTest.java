@@ -1438,6 +1438,25 @@ class AuthenticationTest {
     }
 
     @Test
+    void savesOutputAndTemplateWithoutScenesButRejectsRenderingEmptyDraft() throws Exception {
+        String token = admin.access();
+        String base = project(token, "출력 설정 저장");
+        var plan = editPlan(List.of());
+        String editPath = base + "/edit-plan";
+        var saved = body(expect(request("PUT", editPath, Map.of("revision", 0, "plan", plan, "template", "TRAVEL"),
+                token, null, false), 200));
+        assertThat(saved.path("revision").asInt()).isEqualTo(1);
+        assertThat(saved.path("template").asText()).isEqualTo("TRAVEL");
+        assertThat(saved.path("plan").path("scenes").isEmpty()).isTrue();
+        var reloaded = body(expect(request("GET", editPath, null, token, null, false), 200));
+        assertThat(reloaded.path("template").asText()).isEqualTo("TRAVEL");
+        assertThat(reloaded.path("plan").path("quality").asText()).isEqualTo("FHD");
+        assertThat(reloaded.path("plan").path("aspect").asText()).isEqualTo("PORTRAIT");
+        storedSource(base, photo(0xff002299), token);
+        expect(request("POST", base + "/render-edit", Map.of("revision", 1), token, null, false), 400);
+    }
+
+    @Test
     void rendersTwoPhotosToAnOwnedStreamableMp4() throws Exception {
         String login = newLogin();
         String member = approved(login);
@@ -1488,8 +1507,8 @@ class AuthenticationTest {
         var metadata = json.readTree(ffprobe.getInputStream().readAllBytes());
         var stream = metadata.path("streams").get(0);
         assertThat(stream.path("codec_name").asText()).isEqualTo("h264");
-        assertThat(stream.path("width").asInt()).isEqualTo(720);
-        assertThat(stream.path("height").asInt()).isEqualTo(1280);
+        assertThat(stream.path("width").asInt()).isEqualTo(1080);
+        assertThat(stream.path("height").asInt()).isEqualTo(1920);
         assertThat(stream.path("nb_frames").asInt()).isEqualTo(120);
         assertThat(metadata.path("format").path("duration").asDouble()).isEqualTo(4.0);
         status(member, "SUSPENDED", "영상 세션 검증", 200);

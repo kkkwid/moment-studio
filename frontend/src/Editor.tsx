@@ -24,9 +24,9 @@ export type Plan = {
   aspect: keyof typeof ratios; quality: keyof typeof qualities; fit: keyof typeof fills; music: keyof typeof tracks
   musicVolume: number; originalVolume: number; scenes: Scene[]
 }
-type EditorResponse = { revision: number; plan: Plan | null; sources: Source[] }
-type Template = '' | 'TRAVEL' | 'HIGHLIGHTS' | 'MONO'
-const defaultPlan: Plan = { aspect: 'LANDSCAPE', quality: 'HD', fit: 'FIT', music: 'NONE', musicVolume: 25, originalVolume: 100, scenes: [] }
+type EditorResponse = { revision: number; plan: Plan | null; sources: Source[]; template: Template }
+type Template = 'DIRECT' | 'TRAVEL' | 'HIGHLIGHTS' | 'MONO'
+const defaultPlan: Plan = { aspect: 'LANDSCAPE', quality: 'FHD', fit: 'FIT', music: 'NONE', musicVolume: 25, originalVolume: 100, scenes: [] }
 
 export function EditorRoute({ accountId }: { accountId: string }) {
   const { id } = useParams()
@@ -48,7 +48,7 @@ function EditorForm({ accountId, id, initial }: { accountId: string; id: string;
   const client = useQueryClient()
   const [plan, setPlan] = useState(initial.plan ?? defaultPlan)
   const [revision, setRevision] = useState(initial.revision)
-  const [template, setTemplate] = useState<Template>('')
+  const [template, setTemplate] = useState<Template>(initial.template)
   const [sourceId, setSourceId] = useState(initial.sources[0]?.id ?? '')
   const [scenePage, setScenePage] = useState(0)
   const [beforeSuggestion, setBeforeSuggestion] = useState<{ plan: Plan; template: Template; page: number }>()
@@ -60,11 +60,14 @@ function EditorForm({ accountId, id, initial }: { accountId: string; id: string;
   const seconds = plan.scenes.reduce((sum, scene) => sum + scene.length, 0) / 10
   const policy = useVideoPolicy(accountId)
   const max = Math.min(1800, policy.data?.limits?.maxDurationSeconds ?? 1800)
-  const invalid = plan.scenes.length === 0 || plan.scenes.some((scene) => !byId.has(scene.sourceId))
+  const missingSources = plan.scenes.some((scene) => !byId.has(scene.sourceId))
+  const settingsChanged = template !== initial.template || JSON.stringify(plan) !== JSON.stringify(initial.plan ?? defaultPlan)
+  const canSave = !missingSources && (plan.scenes.length > 0 || settingsChanged) && seconds <= 1800
+  const canRender = !missingSources && plan.scenes.length > 0 && seconds <= max && policy.isSuccess
 
   const save = useMutation({
     mutationFn: async (render: boolean) => {
-      const document = (await api.put<EditorResponse>(path + '/edit-plan', { revision, plan })).data
+      const document = (await api.put<EditorResponse>(path + '/edit-plan', { revision, plan, template })).data
       setRevision(document.revision)
       client.setQueryData(['edit-plan', accountId, id], document)
       if (render) {
@@ -77,7 +80,8 @@ function EditorForm({ accountId, id, initial }: { accountId: string; id: string;
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const button = (event.nativeEvent as SubmitEvent).submitter
-    if (!invalid) save.mutate(button instanceof HTMLButtonElement && button.value === 'render')
+    const render = button instanceof HTMLButtonElement && button.value === 'render'
+    if (render ? canRender : canSave) save.mutate(render)
   }
   function set<K extends keyof Plan>(key: K, value: Plan[K]) {
     setPlan((previous) => ({ ...previous, [key]: value }))
@@ -96,7 +100,7 @@ function EditorForm({ accountId, id, initial }: { accountId: string; id: string;
   }
   function newScene(source: Source): Scene {
     return { sourceId: source.id, start: 0, length: Math.min(15, source.durationMs === null ? 15 : Math.floor(source.durationMs / 100)),
-      caption: '', tone: template === 'TRAVEL' ? 'WARM' : template === 'MONO' ? 'MONO' : 'ORIGINAL',
+      caption: '', tone: template === 'TRAVEL' ? 'WARM' : template === 'MONO' ? 'MONO' : template === 'HIGHLIGHTS' ? 'COOL' : 'ORIGINAL',
       motion: source.durationMs === null && template === 'TRAVEL' ? 'ZOOM_IN' : 'STILL',
       transition: template === 'TRAVEL' ? 'FADE' : 'CUT' }
   }
@@ -107,7 +111,8 @@ function EditorForm({ accountId, id, initial }: { accountId: string; id: string;
   }
   function apply(value: Template) {
     setTemplate(value)
-    if (!value) return
+    save.reset()
+    if (value === 'DIRECT') return
     const travel = value === 'TRAVEL'
     const fast = value === 'HIGHLIGHTS'
     setPlan((previous) => ({ ...previous, music: travel ? 'AMBIENT' : fast ? 'PULSE' : 'NONE',
@@ -116,21 +121,20 @@ function EditorForm({ accountId, id, initial }: { accountId: string; id: string;
         motion: travel && byId.get(scene.sourceId)?.durationMs === null ? 'ZOOM_IN' : 'STILL',
         transition: travel ? 'FADE' : 'CUT' })),
     }))
-    save.reset()
   }
   return <>
     <EditSuggestion path={path} plan={plan} sources={sources} disabled={save.isPending || !policy.isSuccess}
       apply={(suggestion) => {
         setBeforeSuggestion({ plan, template, page: scenePage })
         setPlan(suggestion)
-        setTemplate('')
+        setTemplate('DIRECT')
         setScenePage(0)
         save.reset()
       }} />
     <form onSubmit={submit} className="editor-layout">
     <fieldset className="panel project-section editor-options" disabled={save.isPending}>
       <legend>출력 및 스타일</legend>
-      <Select label="스타일 템플릿" value={template} options={{ '': '직접 설정', TRAVEL: '차분한 여행', HIGHLIGHTS: '빠른 하이라이트', MONO: '흑백 기록' }} change={apply} />
+      <Select label="스타일 템플릿" value={template} options={{ DIRECT: '직접 설정', TRAVEL: '차분한 여행', HIGHLIGHTS: '빠른 하이라이트', MONO: '흑백 기록' }} change={apply} />
       <Select label="화면 비율" value={plan.aspect} options={ratios} change={(value) => set('aspect', value)} />
       <Select label="해상도" value={plan.quality} options={qualities} change={(value) => set('quality', value)} />
       <Select label="화면 채우기" value={plan.fit} options={fills} change={(value) => set('fit', value)} />
@@ -183,8 +187,8 @@ function EditorForm({ accountId, id, initial }: { accountId: string; id: string;
       <Notice good>{save.isSuccess && '편집 내용을 저장했습니다.'}</Notice>
       {seconds > max && <Notice>현재 이용 한도 내에서 생성하려면 장면 길이를 줄여 주세요.</Notice>}
       <div className="video-actions">
-        <button className="button outline" type="submit" value="save" disabled={invalid || seconds > 1800}><Save size={16} /> 편집 저장</button>
-        <button className="button primary" type="submit" value="render" disabled={invalid || seconds > max || !policy.isSuccess}>
+        <button className="button outline" type="submit" value="save" disabled={!canSave}><Save size={16} /> 편집 저장</button>
+        <button className="button primary" type="submit" value="render" disabled={!canRender}>
           <Film size={16} /> 편집한 영상 생성</button>
       </div>
     </fieldset>

@@ -67,8 +67,8 @@
 
 ## PHASE 3 편집
 
-- `GET /projects/{id}/edit-plan`은 편집본 `{revision,plan,sources}`을 조회한다. 편집본이 없으면 revision은 0이며 plan은 null이다.
-- `PUT /projects/{id}/edit-plan`은 `{revision,plan}`을 받는다. 저장 시 번호를 올린다. 다른 수정이 먼저 저장됐으면 409를 반환한다.
+- `GET /projects/{id}/edit-plan`은 편집본 `{revision,plan,sources,template}`을 조회한다. 편집본이 없으면 revision은 0이며 plan은 null이다.
+- `PUT /projects/{id}/edit-plan`은 `{revision,plan,template?}`을 받는다. 출력과 스타일만 저장할 때 `plan.scenes`는 빈 배열이어도 된다. 저장 시 번호를 올린다. 다른 수정이 먼저 저장됐으면 409를 반환한다.
 - `POST /projects/{id}/render-edit`는 저장된 `{revision}`을 받아 202 작업을 반환한다. 작업에 편집본을 복사해 이후 수정으로부터 분리한다. 실패 후 재요청에는 접수 당시의 설정을 적용한다.
 - 편집본에는 `aspect,quality,fit,music,musicVolume,originalVolume,scenes`가 있다. 장면은 `sourceId,start,length,caption,tone,motion,transition`이며 start와 length의 단위는 0.1초다.
 - 원본 목록은 `id,label,format,durationMs,audio`를 제공한다. 업로드 및 묶음 한도는 기존 사진과 동영상을 함께 집계한다. 작업 응답의 `durationMs`는 정밀한 출력 길이를, 기존 `seconds`는 올림한 초를 표시한다.
