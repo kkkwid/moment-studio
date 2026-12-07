@@ -84,8 +84,8 @@ export function Workspace({ account }: { account: Account }) {
         <Route path="/admin/audit" element={<AuditPage accountId={account.id} />} />
         <Route path="/admin/media-reviews" element={<MediaReviewPage accountId={account.id} />} />
         <Route path="/admin/video-jobs" element={<AdminJobs accountId={account.id} />} />
+        <Route path="/admin/shorts" element={<Navigate to="/admin/shorts/upload" replace />} />
         <Route path="/admin/shorts" element={<ShortsLayout />}>
-          <Route index element={<Navigate to="upload" replace />} />
           <Route path="upload" element={<ShortsProjects key="upload" accountId={account.id} workflow="UPLOAD" />} />
           <Route path="links" element={<ShortsProjects key="links" accountId={account.id} workflow="LINK" />} />
           <Route path="prompt" element={<ShortsPrompt accountId={account.id} />} />
@@ -116,7 +116,7 @@ function AdminDashboard({ accountId }: { accountId: string }) {
         <Link className="button outline" to="/admin/media-reviews">콘텐츠 재검토</Link>
         <Link className="button outline" to="/admin/audit">감사 기록</Link>
         <Link className="button outline" to="/admin/video-jobs">영상 작업 관리</Link>
-        <Link className="button outline" to="/admin/shorts">Shorts Studio</Link>
+        <Link className="button outline" to="/admin/shorts/upload">Shorts Studio</Link>
         <Link className="button outline" to="/admin/policies/video">영상 이용 정책</Link>
         <Link className="button primary" to="/admin/members">회원 관리 <ArrowRight size={17} /></Link>
       </div></div>

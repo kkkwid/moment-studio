@@ -478,11 +478,19 @@ test('영상 링크 화면에서 출처를 표시하고 직접 가져온 영상�
   await page.getByRole('link', { name: 'Shorts Studio', exact: true }).click()
   const tabs = page.getByRole('navigation', { name: 'Shorts Studio 작업' })
   await tabs.getByRole('link', { name: '영상 링크', exact: true }).click()
+  await expect(page).toHaveURL(/\/admin\/shorts\/links$/)
+  await expect(page.getByRole('heading', { name: '영상 링크 하이라이트', exact: true })).toBeVisible()
 
   const title = '링크 하이라이트 ' + randomBytes(5).toString('hex')
   await page.getByLabel('숏폼 프로젝트 이름').fill(title)
   await page.getByRole('checkbox', { name: /사용하고 편집할 권리/ }).check()
+  const created = page.waitForResponse((response) =>
+    new URL(response.url()).pathname === '/api/v1/admin/shorts/projects' && response.request().method() === 'POST')
   await page.getByRole('button', { name: '숏폼 프로젝트 만들기' }).click()
+  const response = await created
+  expect(response.status()).toBe(201)
+  expect(response.request().postDataJSON()).toEqual({ title, rightsConfirmed: true, workflow: 'LINK' })
+  await expect(page).toHaveURL(/\/admin\/shorts\/links\/[\w-]+$/)
   await expect(page.getByRole('heading', { name: title, exact: true })).toBeVisible()
   await expect(tabs.getByRole('link', { name: '영상 링크' })).toHaveAttribute('aria-current', 'page')
   await tabs.getByRole('link', { name: '프롬프트 생성' }).click()
