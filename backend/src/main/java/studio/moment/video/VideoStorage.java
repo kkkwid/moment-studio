@@ -32,11 +32,13 @@ class VideoStorage {
         Files.createDirectories(root.resolve("staging"));
         Files.createDirectories(root.resolve("outputs"));
         Files.createDirectories(root.resolve("renders"));
+        Files.createDirectories(root.resolve("prompt-clips"));
     }
 
     Path photo(UUID id) { return root.resolve("photos").resolve(id.toString()); }
     Path output(UUID id) { return root.resolve("outputs").resolve(id + ".mp4"); }
     Path render(UUID id) { return root.resolve("renders").resolve(id.toString()); }
+    Path promptClips(UUID id) { return root.resolve("prompt-clips").resolve(id.toString()); }
     Instant expiry() { return Instant.now().plus(service.retentionHours(), ChronoUnit.HOURS); }
 
     Staged stage(InputStream input, long maxBytes) {
