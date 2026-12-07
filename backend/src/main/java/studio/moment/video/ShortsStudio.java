@@ -22,6 +22,7 @@ class ShortsStudio {
     record Settings(@NotNull VideoJobs.Aspect aspect, @NotNull EditPlan.Quality quality, @NotNull EditPlan.Fit fit) {}
     record Suggest(@Min(1) @Max(MAX_CLIPS) Integer count, @Min(30) @Max(60) int seconds) {}
     record Cut(@Min(0) @Max(18000) int start, @Min(300) @Max(600) int length, @NotNull @Size(max = 200) String caption) {}
+    record HighlightSuggestion(String mode, List<Cut> cuts) {}
     record Batch(@NotNull @Valid Settings settings, @NotEmpty @Size(max = MAX_CLIPS) List<@NotNull @Valid Cut> cuts) {}
     record ClipEdit(Settings settings, Cut cut) {}
     record Detail(ProjectService.Project project, MediaService.Photo source, List<VideoJobs.Job> clips) {}
@@ -30,12 +31,14 @@ class ShortsStudio {
     private final MediaService media;
     private final VideoJobs jobs;
     private final VideoFiles files;
+    private final RepresentativeFrames frames;
 
-    ShortsStudio(ProjectService projects, MediaService media, VideoJobs jobs, VideoFiles files) {
+    ShortsStudio(ProjectService projects, MediaService media, VideoJobs jobs, VideoFiles files, RepresentativeFrames frames) {
         this.projects = projects;
         this.media = media;
         this.jobs = jobs;
         this.files = files;
+        this.frames = frames;
     }
 
     Detail detail(UUID owner, UUID project) {
@@ -45,7 +48,10 @@ class ShortsStudio {
     }
 
     List<Cut> suggest(UUID owner, UUID project, Suggest request) {
-        int duration = source(owner, project).durationMs() / 100;
+        return evenlySpaced(source(owner, project).durationMs() / 100, request);
+    }
+
+    private static List<Cut> evenlySpaced(int duration, Suggest request) {
         int length = request.seconds() * 10;
         int capacity = duration / length;
         if (capacity == 0) throw ApiError.invalid("선택한 클립 길이가 원본 영상보다 깁니다.");
@@ -57,6 +63,37 @@ class ShortsStudio {
             result.add(new Cut(start, length, ""));
         }
         return result;
+    }
+
+    HighlightSuggestion highlights(UUID owner, UUID project, Suggest request) {
+        var source = source(owner, project);
+        int duration = source.durationMs() / 100;
+        var fallback = evenlySpaced(duration, request);
+        int length = request.seconds() * 10;
+        try {
+            var anchors = frames.capture(List.of(new EditPlan.Source(source.id(), source.label(),
+                    source.format(), source.durationMs(), source.audio())));
+            if (anchors.size() < 2) return new HighlightSuggestion("EVEN", fallback);
+            var cuts = new ArrayList<Cut>();
+            for (var frame : anchors) {
+                int start = Math.clamp(frame.timeMs() / 100 - length / 2, 0, duration - length);
+                addDistinct(cuts, new Cut(start, length, ""), fallback.size());
+            }
+            for (var cut : fallback) addDistinct(cuts, cut, fallback.size());
+            cuts.sort(java.util.Comparator.comparingInt(Cut::start));
+            return new HighlightSuggestion("VISUAL", cuts);
+        } catch (InterruptedException failure) {
+            Thread.currentThread().interrupt();
+            return new HighlightSuggestion("EVEN", fallback);
+        }
+    }
+
+    private static void addDistinct(List<Cut> cuts, Cut candidate, int limit) {
+        if (cuts.size() < limit && cuts.stream().noneMatch(existing ->
+                candidate.start() < existing.start() + existing.length()
+                        && existing.start() < candidate.start() + candidate.length())) {
+            cuts.add(candidate);
+        }
     }
 
     @Transactional

@@ -454,6 +454,23 @@ class AuthenticationTest {
         assertThat(body(expect(request("GET", media, null, token, null, false), 200)).path("items").size()).isEqualTo(1);
     }
 
+    @Test
+    void shortsHighlightsChooseNonoverlappingWindowsFromDistinctScenes() throws Exception {
+        String root = "/admin/shorts/projects";
+        String token = admin.access();
+        var project = body(expect(request("POST", root, Map.of("title", "화면 하이라이트", "rightsConfirmed", true),
+                token, null, false), 201));
+        String path = root + "/" + project.path("id").asText();
+        expect(http.send(upload(path + "/source", highlightMovie(30), token), HttpResponse.BodyHandlers.ofString()), 201);
+        var highlights = body(expect(request("POST", path + "/highlights", Map.of("seconds", 30, "count", 2), token, null, false), 200));
+        assertThat(highlights.path("mode").asText()).isEqualTo("VISUAL");
+        var cuts = highlights.path("cuts");
+        assertThat(cuts.size()).isEqualTo(2);
+        assertThat(cuts.get(0).path("start").asInt()).isZero();
+        assertThat(cuts.get(1).path("start").asInt()).isEqualTo(480);
+        assertThat(cuts.get(1).path("length").asInt()).isEqualTo(300);
+    }
+
     private static byte[] movie(String format) throws Exception {
         var file = java.nio.file.Files.createTempFile(TEST_STORAGE, "source-", "." + format);
         var process = new ProcessBuilder("ffmpeg", "-nostdin", "-loglevel", "error", "-y",
@@ -466,13 +483,13 @@ class AuthenticationTest {
         return java.nio.file.Files.readAllBytes(file);
     }
 
-    private static byte[] highlightMovie() throws Exception {
+    private static byte[] highlightMovie(int segmentSeconds) throws Exception {
         var file = java.nio.file.Files.createTempFile(TEST_STORAGE, "highlights-", ".mp4");
         try {
             var process = new ProcessBuilder("ffmpeg", "-nostdin", "-loglevel", "error", "-y",
-                    "-f", "lavfi", "-i", "color=c=red:size=160x120:rate=10:d=8",
-                    "-f", "lavfi", "-i", "color=c=black:size=160x120:rate=10:d=8",
-                    "-f", "lavfi", "-i", "color=c=blue:size=160x120:rate=10:d=8",
+                    "-f", "lavfi", "-i", "color=c=red:size=160x120:rate=10:d=" + segmentSeconds,
+                    "-f", "lavfi", "-i", "color=c=black:size=160x120:rate=10:d=" + segmentSeconds,
+                    "-f", "lavfi", "-i", "color=c=blue:size=160x120:rate=10:d=" + segmentSeconds,
                     "-filter_complex", "[0:v][1:v][2:v]concat=n=3:v=1:a=0",
                     "-c:v", "libx264", "-threads", "1", file.toString())
                     .redirectError(ProcessBuilder.Redirect.DISCARD).start();
@@ -732,7 +749,7 @@ class AuthenticationTest {
         String base = project(admin.access(), "외부 전송에서 제외할 프로젝트 이름");
         var options = Map.of("style", "TRAVEL", "selection", "INCLUDE_ALL", "aspect", "PORTRAIT", "quality", "HD");
         String photoId = storedSource(base, photo(0xff112277), admin.access());
-        String videoId = storedSource(base, highlightMovie(), admin.access());
+        String videoId = storedSource(base, highlightMovie(8), admin.access());
         var settings = new java.util.HashMap<String, Object>(options);
         settings.put("instruction", "차분하게");
         settings.put("consent", false);

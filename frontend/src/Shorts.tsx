@@ -110,10 +110,12 @@ function ShortsProject({ accountId, id }: { accountId: string; id: string }) {
     onSuccess: refresh,
   })
   const suggest = useMutation({
-    mutationFn: async (form: FormData) => (await api.post<Cut[]>(path + '/suggest', {
-      seconds: Number(form.get('seconds')), count: Number(form.get('count')) || null,
-    })).data,
-    onSuccess: (value) => setCuts(value.map(toDraft)),
+    mutationFn: async ({ form, visual }: { form: FormData; visual: boolean }) => {
+      const request = { seconds: Number(form.get('seconds')), count: Number(form.get('count')) || null }
+      if (visual) return (await api.post<{ cuts: Cut[]; mode: 'EVEN' | 'VISUAL' }>(path + '/highlights', request)).data
+      return { cuts: (await api.post<Cut[]>(path + '/suggest', request)).data, mode: null }
+    },
+    onSuccess: (value) => setCuts(value.cuts.map(toDraft)),
   })
   const render = useMutation({
     mutationFn: async (input: Cut[]) => api.post(path + '/clips', { settings, cuts: input }),
@@ -200,15 +202,22 @@ function ShortsProject({ accountId, id }: { accountId: string; id: string }) {
             <h2>클립 편집</h2>
             <form className="shorts-form" onSubmit={(event) => {
               event.preventDefault()
-              suggest.mutate(new FormData(event.currentTarget))
+              const form = new FormData(event.currentTarget, (event.nativeEvent as SubmitEvent).submitter)
+              suggest.mutate({ form, visual: form.has('visual') })
             }}>
               <div className="editor-fields">
                 <Field label="제안 클립 길이 (초)" name="seconds" type="number" min={30} max={60} defaultValue={30} required />
                 <Field label="제안 클립 개수" name="count" type="number" min={1} max={maxClips} placeholder="자동 (최대 5개)" />
               </div>
-              <button className="button outline" disabled={busy || active}>균등 구간 제안</button>
+              <div className="video-actions">
+                <button className="button primary" name="visual" value="true" disabled={busy || active}>화면 기반 하이라이트</button>
+                <button className="button outline" disabled={busy || active}>균등 구간 제안</button>
+              </div>
             </form>
             <Notice>{suggest.error && errorMessage(suggest.error)}</Notice>
+            {suggest.data?.mode && <p className="intro" role="status">{suggest.data.mode === 'VISUAL'
+              ? `화면이 다른 구간 ${suggest.data.cuts.length}개를 추천했습니다.`
+              : '구분되는 화면을 찾지 못해 균등한 구간을 제안했습니다.'}</p>}
             <form className="shorts-form" onSubmit={submitCuts}>
               <div className="editor-fields">
                 <label className="field"><span>화면 비율</span><select value={settings.aspect}

@@ -71,6 +71,12 @@ class ShortsController {
         return shorts.suggest(ProjectController.owner(token), id, request);
     }
 
+    @PostMapping("/{id}/highlights")
+    ShortsStudio.HighlightSuggestion highlights(@AuthenticationPrincipal Jwt token, @PathVariable UUID id,
+                                               @Valid @RequestBody ShortsStudio.Suggest request) {
+        return shorts.highlights(ProjectController.owner(token), id, request);
+    }
+
     @PostMapping("/{id}/clips")
     @ResponseStatus(HttpStatus.ACCEPTED)
     List<VideoJobs.Job> render(@AuthenticationPrincipal Jwt token, @PathVariable UUID id,

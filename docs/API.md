@@ -92,6 +92,7 @@
 | GET / DELETE `/{id}` | 프로젝트·원본·클립 조회 또는 프로젝트 삭제 |
 | POST `/{id}/source?name=...` | 30초~30분 MP4·MOV·MKV·WEBM 업로드. 본문은 `application/octet-stream`, 최대 256 MiB. |
 | POST `/{id}/suggest` | `seconds` 및 선택 `count`로 30~60초 균등 구간 제안 |
+| POST `/{id}/highlights` | `{seconds,count}` → `{mode,cuts}`. 화면 차이를 이용한 `VISUAL` 또는 균등한 `EVEN` 제안. |
 | POST `/{id}/clips` | `settings`의 `aspect`, `quality`, `fit`과 `cuts` 배열로 일괄 렌더링 요청. 각 구간의 `start`, `length`는 0.1초 단위 정수이며 빈 문자열을 포함한 `caption`이 필요하다. |
 | GET `/{id}/clips/{clip}/edit` | 해당 클립의 컷 및 설정 조회 |
 | POST `/{id}/clips/{clip}/retry` | 실패 또는 취소된 클립을 같은 설정으로 다시 요청 |
