@@ -15,6 +15,7 @@ import java.util.HashMap;
 import javax.sql.DataSource;
 import java.sql.Timestamp;
 import java.time.Instant;
+import java.time.Duration;
 import java.util.List;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Value;
@@ -64,24 +65,27 @@ class PromptVideoController {
 
 @Service
 class PromptVideos {
+    enum Mode { FULL, LOW_COST }
     record Request(@NotBlank @Size(max = 2000) String prompt, @NotNull @Pattern(regexp = "9:16|16:9") String aspect,
-                   @AssertTrue boolean consent, Integer seconds) {}
+                   @AssertTrue boolean consent, Integer seconds, Mode mode, @Size(max = 100) String caption) {}
     record Video(UUID id, String status, String aspect, String errorCode, Instant createdAt, Instant expiresAt,
-                 int seconds, int totalScenes, int completedScenes) {}
+                 int seconds, int totalScenes, int completedScenes, Mode mode) {}
     record Page(boolean enabled, List<Video> items, boolean hasMore) {}
     private record Work(UUID id, String status, String prompt, String aspect, String operation,
-                        int seconds, int completedScenes, UUID token) {}
+                        int seconds, int completedScenes, int providerScenes, Mode mode, String caption, UUID token) {}
     private static final int PROVIDER_SECONDS = 8;
     private static final int MAX_SCENES = 8;
     private static final int TRIM_UNITS = 75;
+    private static final int LOW_COST_SECONDS = 30;
+    private static final int STILL_COUNT = 3;
     private static final long MAX_DOWNLOAD = ResourceGuard.MAX_FILE_BYTES;
-    private static final String COLUMNS = "id,status,aspect,error_code,created_at,expires_at,target_seconds,completed_scenes";
+    private static final String COLUMNS = "id,status,aspect,error_code,created_at,expires_at,target_seconds,completed_scenes,provider_scenes,mode";
     private static final RowMapper<Video> VIDEO = (r, n) -> {
         int seconds = r.getInt("target_seconds");
         var expiry = r.getTimestamp("expires_at");
         return new Video(r.getObject("id", UUID.class), r.getString("status"), r.getString("aspect"),
                 r.getString("error_code"), r.getTimestamp("created_at").toInstant(),
-                expiry == null ? null : expiry.toInstant(), seconds, sceneCount(seconds), r.getInt("completed_scenes"));
+                expiry == null ? null : expiry.toInstant(), seconds, r.getInt("provider_scenes"), r.getInt("completed_scenes"), Mode.valueOf(r.getString("mode")));
     };
 
     private final JdbcTemplate jdbc;
@@ -96,12 +100,14 @@ class PromptVideos {
     private final EditRenderer renderer;
     private final PhotoRenderer workspace;
     private final SourceInspector inspector;
+    private final ResourceGuard.Settings mediaSettings;
     private final long reserveKrw;
     private final String encryptionKey;
 
     PromptVideos(JdbcTemplate jdbc, AdminAccess access, AiEditBudget budget, VeoVideoClient provider,
                  VideoStorage storage, ResourceGuard guard, ServiceSettings service, DataSource dataSource,
                  TransactionTemplate transactions, EditRenderer renderer, PhotoRenderer workspace, SourceInspector inspector,
+                 ResourceGuard.Settings mediaSettings,
                  @Value("${moment.prompt-video.reserve-krw:0}") long reserveKrw,
                  @Value("${moment.prompt-video.encryption-key:}") String encryptionKey) {
         this.jdbc = jdbc;
@@ -116,6 +122,7 @@ class PromptVideos {
         this.renderer = renderer;
         this.workspace = workspace;
         this.inspector = inspector;
+        this.mediaSettings = mediaSettings;
         this.reserveKrw = reserveKrw;
         this.encryptionKey = encryptionKey;
     }
@@ -143,14 +150,21 @@ class PromptVideos {
         if (seconds != PROVIDER_SECONDS && seconds != 30 && seconds != 45 && seconds != 60) {
             throw ApiError.invalid("영상 길이는 8초, 30초, 45초 또는 60초를 선택해 주세요.");
         }
-        if (budget.reserve(actor.id(), reserveKrw * sceneCount(seconds)) == null) {
+        Mode mode = request.mode() == null ? Mode.FULL : request.mode();
+        String caption = request.caption() == null ? "" : request.caption().strip();
+        if (mode == Mode.LOW_COST && (seconds != LOW_COST_SECONDS || caption.isEmpty()
+                || caption.codePoints().anyMatch(ch -> Character.isISOControl(ch) && ch != '\n'))) {
+            throw ApiError.invalid("저비용 모드는 30초이며 화면에 표시할 자막을 입력해야 합니다.");
+        }
+        int providerScenes = mode == Mode.LOW_COST ? 1 : sceneCount(seconds);
+        if (budget.reserve(actor.id(), reserveKrw * providerScenes) == null) {
             throw new ApiError(422, "PROMPT_VIDEO_BUDGET", "이번 달 AI 예산이 부족합니다.");
         }
         return jdbc.queryForObject("""
-                insert into tb_prompt_video(id,owner_id,prompt_ciphertext,aspect,status,target_seconds,artifacts_pending)
-                values (?,?,public.moment_encrypt_text(?,?),?,'QUEUED',?,?) returning
+                insert into tb_prompt_video(id,owner_id,prompt_ciphertext,aspect,status,target_seconds,artifacts_pending,mode,caption_ciphertext)
+                values (?,?,public.moment_encrypt_text(?,?),?,'QUEUED',?,?,?,public.moment_encrypt_text(?,?)) returning
                 """ + COLUMNS, VIDEO, UUID.randomUUID(), actor.id(), request.prompt().strip(), encryptionKey,
-                request.aspect(), seconds, seconds > PROVIDER_SECONDS);
+                request.aspect(), seconds, seconds > PROVIDER_SECONDS, mode.name(), mode == Mode.LOW_COST ? caption : null, encryptionKey);
     }
 
     private boolean enabled() {
@@ -174,7 +188,7 @@ class PromptVideos {
     @Scheduled(fixedDelayString = "${moment.prompt-video.poll-ms:5000}")
     void process() {
         jdbc.update("""
-                update tb_prompt_video set status='FAILED',prompt_ciphertext=null,operation=null,
+                update tb_prompt_video set status='FAILED',prompt_ciphertext=null,caption_ciphertext=null,operation=null,
                     claim_token=null,error_code='PROVIDER_TIMEOUT'
                 where (status='SUBMITTING' and next_at<=now())
                    or (status in ('QUEUED','GENERATING','ASSEMBLING')
@@ -193,9 +207,11 @@ class PromptVideos {
                     claim_token=?,next_at=now()+case when status='ASSEMBLING' then interval '61 minutes' else interval '3 minutes' end
                 from selected where p.id=selected.id
                 returning p.id,p.status,case when p.status='SUBMITTING' then public.moment_decrypt_text(p.prompt_ciphertext,?) end,
-                    p.aspect,p.operation,p.target_seconds,p.completed_scenes
+                    p.aspect,p.operation,p.target_seconds,p.completed_scenes,p.provider_scenes,p.mode,
+                    case when p.status='ASSEMBLING' then public.moment_decrypt_text(p.caption_ciphertext,?) end
                 """, (r, n) -> new Work(r.getObject(1, UUID.class), r.getString(2), r.getString(3),
-                r.getString(4), r.getString(5), r.getInt(6), r.getInt(7), token), token, encryptionKey).stream().findFirst();
+                r.getString(4), r.getString(5), r.getInt(6), r.getInt(7), r.getInt(8), Mode.valueOf(r.getString(9)),
+                r.getString(10), token), token, encryptionKey, encryptionKey).stream().findFirst();
         work.ifPresent(this::run);
     }
 
@@ -224,7 +240,7 @@ class PromptVideos {
     }
 
     private void submit(Work work) throws IOException, InterruptedException {
-        int count = sceneCount(work.seconds());
+        int count = work.providerScenes();
         String brief = work.prompt();
         if (count > 1) {
             int position = work.completedScenes() + 1;
@@ -241,7 +257,7 @@ class PromptVideos {
         String operation = provider.submit(brief, work.aspect());
         jdbc.update("""
                 update tb_prompt_video set status='GENERATING',
-                    prompt_ciphertext=case when completed_scenes+1=(target_seconds+7)/8 then null else prompt_ciphertext end,
+                    prompt_ciphertext=case when completed_scenes+1=provider_scenes then null else prompt_ciphertext end,
                     operation=?,claim_token=null,next_at=now() where id=? and claim_token=?
                 """, operation, work.id(), work.token());
     }
@@ -307,7 +323,7 @@ class PromptVideos {
     private boolean advanceScene(Work work) {
         return jdbc.update("""
                 update tb_prompt_video set completed_scenes=completed_scenes+1,
-                    status=case when completed_scenes+1=(target_seconds+7)/8 then 'ASSEMBLING' else 'QUEUED' end,
+                    status=case when completed_scenes+1=provider_scenes then 'ASSEMBLING' else 'QUEUED' end,
                     operation=null,claim_token=null,next_at=now() where id=? and claim_token=?
                 """, work.id(), work.token()) == 1;
     }
@@ -337,24 +353,59 @@ class PromptVideos {
         var inputs = new HashMap<UUID, Path>();
         var sources = new ArrayList<EditPlan.Source>();
         var scenes = new ArrayList<EditPlan.Scene>();
-        for (int i = 0; i < sceneCount(work.seconds()); i++) {
+        for (int i = 0; i < work.providerScenes(); i++) {
             Path path = clip(work.id(), i);
             var data = inspector.inspect(path);
             UUID sourceId = UUID.randomUUID();
             inputs.put(sourceId, path);
             sources.add(new EditPlan.Source(sourceId, "", data.format(), data.durationMs(), data.audio()));
-            scenes.add(new EditPlan.Scene(sourceId, 0, TRIM_UNITS, "", EditPlan.Tone.ORIGINAL,
+            int length = work.mode() == Mode.LOW_COST ? Math.min(PROVIDER_SECONDS * 10, data.durationMs() / 100) : TRIM_UNITS;
+            scenes.add(new EditPlan.Scene(sourceId, 0, length, "", EditPlan.Tone.ORIGINAL,
                     EditPlan.Motion.STILL, EditPlan.Transition.CUT));
+            if (work.mode() == Mode.LOW_COST) {
+                int stillUnits = work.seconds() * 10 - length;
+                for (int shot = 0; shot < STILL_COUNT; shot++) {
+                    Path still = extractStill(work, path, shot, length);
+                    UUID stillId = UUID.randomUUID();
+                    inputs.put(stillId, still);
+                    sources.add(new EditPlan.Source(stillId, "", "png", null, false));
+                    int units = (shot + 1) * stillUnits / STILL_COUNT - shot * stillUnits / STILL_COUNT;
+                    scenes.add(new EditPlan.Scene(stillId, 0, units, work.caption(), EditPlan.Tone.ORIGINAL,
+                            shot == 1 ? EditPlan.Motion.ZOOM_OUT : EditPlan.Motion.ZOOM_IN, EditPlan.Transition.CUT));
+                }
+            }
         }
         var aspect = "9:16".equals(work.aspect()) ? VideoJobs.Aspect.PORTRAIT : VideoJobs.Aspect.LANDSCAPE;
         var plan = new EditPlan(aspect, EditPlan.Quality.HD, EditPlan.Fit.FIT, EditPlan.Music.NONE, 0, 100, scenes);
         workspace.cleanup(work.id());
         try {
             Path rendered = renderer.render(work.id(), plan, sources, inputs::get, ignored -> {}, () -> requireClaim(work));
-            finish(work, rendered, scenes.size());
+            finish(work, rendered, work.providerScenes());
         } finally {
             workspace.cleanup(work.id());
         }
+    }
+
+    private Path extractStill(Work work, Path source, int shot, int durationUnits)
+            throws IOException, InterruptedException {
+        requireClaim(work);
+        guard.requireDisk(0);
+        Path target = stillPath(work.id(), shot);
+        long millis = (2L * shot + 1) * durationUnits * 100 / (2 * STILL_COUNT);
+        var command = new ArrayList<>(List.of(mediaSettings.ffmpeg(), "-nostdin", "-v", "error", "-y",
+                "-protocol_whitelist", "file", "-threads", "1",
+                "-max_pixels", Long.toString(ResourceGuard.MAX_PHOTO_PIXELS),
+                "-ss", java.math.BigDecimal.valueOf(millis, 3).toPlainString()));
+        command.addAll(SourceInspector.containerInput("mp4"));
+        command.addAll(List.of("-i", source.toString(), "-map", "0:v:0", "-frames:v", "1",
+                "-vf", "scale=1280:1280:force_original_aspect_ratio=decrease", "-threads", "1", "-update", "1", target.toString()));
+        MediaProcess.run(command, target.getParent(), Duration.ofSeconds(10), () -> requireClaim(work));
+        if (!Files.isRegularFile(target) || Files.size(target) == 0) throw new IOException("Generated frame unavailable");
+        return target;
+    }
+
+    private Path stillPath(UUID id, int shot) {
+        return storage.promptClips(id).resolve("still-" + shot + ".png");
     }
 
     private void requireClaim(Work work) {
@@ -368,7 +419,7 @@ class PromptVideos {
     private void finish(Work work, Path result, int scenes) {
         transactions.executeWithoutResult(status -> {
             if (jdbc.update("""
-                    update tb_prompt_video set status='COMPLETED',operation=null,claim_token=null,expires_at=?,completed_scenes=?
+                    update tb_prompt_video set status='COMPLETED',caption_ciphertext=null,operation=null,claim_token=null,expires_at=?,completed_scenes=?
                     where id=? and claim_token=?
                     """, Timestamp.from(storage.expiry()), scenes, work.id(), work.token()) != 1) return;
             Path output = storage.output(work.id());
@@ -389,7 +440,7 @@ class PromptVideos {
 
     private void fail(Work work, String reason) {
         jdbc.update("""
-                update tb_prompt_video set status='FAILED',prompt_ciphertext=null,operation=null,claim_token=null,error_code=?
+                update tb_prompt_video set status='FAILED',prompt_ciphertext=null,caption_ciphertext=null,operation=null,claim_token=null,error_code=?
                 where id=? and claim_token=?
                 """, reason, work.id(), work.token());
     }
@@ -402,6 +453,7 @@ class PromptVideos {
                 """, UUID.class)) {
             boolean removed = true;
             for (int i = 0; i < MAX_SCENES; i++) removed &= storage.discard(clip(id, i));
+            for (int i = 0; i < STILL_COUNT; i++) removed &= storage.discard(stillPath(id, i));
             if (removed && storage.discard(storage.promptClips(id))) {
                 workspace.cleanup(id);
                 jdbc.update("update tb_prompt_video set artifacts_pending=false where id=?", id);

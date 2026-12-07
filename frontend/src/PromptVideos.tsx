@@ -6,7 +6,13 @@ import { Notice, dateText } from './ui'
 
 const path = '/admin/shorts/prompt-videos'
 const active = ['QUEUED', 'SUBMITTING', 'GENERATING', 'ASSEMBLING']
-const durations = [{ seconds: 8, scenes: 1 }, { seconds: 30, scenes: 4 }, { seconds: 45, scenes: 6 }, { seconds: 60, scenes: 8 }]
+const durations = [
+  { value: '8', seconds: 8, scenes: 1 },
+  { value: '30-low', seconds: 30, scenes: 1 },
+  { value: '30', seconds: 30, scenes: 4 },
+  { value: '45', seconds: 45, scenes: 6 },
+  { value: '60', seconds: 60, scenes: 8 },
+]
 const shortClip = durations[0]
 const statuses: Record<string, string> = {
   QUEUED: '대기 중', SUBMITTING: '요청 보내는 중', GENERATING: '생성 중',
@@ -21,7 +27,7 @@ const errors: Record<string, string> = {
 }
 type Video = {
   id: string; status: string; aspect: string; errorCode: string | null; createdAt: string; expiresAt: string | null
-  seconds: number; totalScenes: number; completedScenes: number
+  seconds: number; totalScenes: number; completedScenes: number; mode?: 'FULL' | 'LOW_COST'
 }
 
 export function PromptVideos({ accountId }: { accountId: string }) {
@@ -29,6 +35,8 @@ export function PromptVideos({ accountId }: { accountId: string }) {
   const [prompt, setPrompt] = useState('')
   const [consent, setConsent] = useState(false)
   const [duration, setDuration] = useState(shortClip)
+  const [caption, setCaption] = useState('')
+  const lowCost = duration.value === '30-low'
   const client = useQueryClient()
   const key = ['prompt-videos', accountId]
   const videos = useQuery({
@@ -37,9 +45,12 @@ export function PromptVideos({ accountId }: { accountId: string }) {
     refetchInterval: (query) => query.state.data?.items.some((item) => active.includes(item.status)) ? 2500 : false,
   })
   const create = useMutation({
-    mutationFn: (aspect: FormDataEntryValue | null) => api.post(path, { prompt, aspect, consent, seconds: duration.seconds }),
+    mutationFn: (aspect: FormDataEntryValue | null) => api.post(path, {
+      prompt, aspect, consent, seconds: duration.seconds, ...(lowCost ? { mode: 'LOW_COST', caption: caption.trim() } : {}),
+    }),
     onSuccess: () => {
       setPrompt('')
+      setCaption('')
       setConsent(false)
       setPage(0)
       void client.invalidateQueries({ queryKey: key })
@@ -73,16 +84,23 @@ export function PromptVideos({ accountId }: { accountId: string }) {
       <label className="field">생성 영상 비율<select name="aspect" defaultValue="9:16">
         <option value="9:16">세로 9:16</option><option value="16:9">가로 16:9</option>
       </select></label>
-      <label className="field">생성 영상 길이<select value={duration.seconds} onChange={(event) => {
-        setDuration(durations.find((item) => item.seconds === Number(event.target.value)) ?? shortClip)
+      <label className="field">생성 영상 길이<select value={duration.value} onChange={(event) => {
+        setDuration(durations.find((item) => item.value === event.target.value) ?? shortClip)
         setConsent(false)
       }}>
-        {durations.map((item) => <option key={item.seconds} value={item.seconds}>{item.seconds}초 · {item.scenes}장면</option>)}
+        {durations.map((item) => <option key={item.value} value={item.value}>
+          {item.value === '30-low' ? '30초 저비용 · Veo 1회' : `${item.seconds}초 · ${item.scenes}장면`}
+        </option>)}
       </select></label>
+      {lowCost && <>
+        <p className="intro">처음 약 8초는 Veo 영상입니다. 이후에는 스틸 이미지와 자막을 사용합니다.</p>
+        <label className="field">화면 자막<textarea required maxLength={100} rows={2} value={caption}
+          onChange={(event) => setCaption(event.target.value)} /></label>
+      </>}
       <label className="shorts-check"><input type="checkbox" checked={consent} onChange={(event) => setConsent(event.target.checked)} />
         프롬프트를 Google에 보내고 {duration.scenes}장면의 생성 비용을 월 AI 예산에서 예약하는 데 동의합니다.
       </label>
-      <button className="button primary" disabled={!consent || !prompt.trim() || create.isPending ||
+      <button className="button primary" disabled={!consent || !prompt.trim() || (lowCost && !caption.trim()) || create.isPending ||
         !!videos.data?.items.some((item) => active.includes(item.status))}>프롬프트 영상 생성</button>
     </form>}
     <Notice>{videos.error && errorMessage(videos.error)}</Notice>
@@ -90,7 +108,7 @@ export function PromptVideos({ accountId }: { accountId: string }) {
     <Notice>{download.error && errorMessage(download.error)}</Notice>
     {!!videos.data?.items.length && <ul className="job-list">{videos.data.items.map((item) => <li key={item.id}>
       <div><strong>{statuses[item.status] ?? item.status}</strong>
-        <small>{item.aspect} · {item.seconds}초 · {dateText(item.createdAt)}</small>
+        <small>{item.aspect} · {item.seconds}초{item.mode === 'LOW_COST' ? ' 저비용' : ''} · {dateText(item.createdAt)}</small>
       </div>
       {item.totalScenes > 1 && <p className="intro">장면 {item.completedScenes}/{item.totalScenes} 완료</p>}
       {item.errorCode && <Notice>{errors[item.errorCode]}</Notice>}

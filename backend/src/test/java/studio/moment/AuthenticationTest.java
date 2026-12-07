@@ -594,6 +594,40 @@ class AuthenticationTest {
     }
 
     @Test
+    void lowCostPromptCreatesThirtySecondsWithOneProviderCall() throws Exception {
+        String path = "/admin/shorts/prompt-videos";
+        String token = admin.access();
+        var input = Map.of("prompt", "해 질 무렵 바닷가", "aspect", "9:16", "seconds", 30,
+                "mode", "LOW_COST", "caption", "오늘도 수고했어요", "consent", true);
+        VEO_SUBMISSIONS.clear();
+        VEO_DONE.set(true);
+        VEO_VIDEO.set(movie("mp4", "8"));
+        promptBudget(777);
+        try {
+            var created = body(expect(request("POST", path, input, token, null, false), 202));
+            String id = created.path("id").asText();
+            assertThat(created.path("totalScenes").asInt()).isEqualTo(1);
+            assertThat(created.path("mode").asText()).isEqualTo("LOW_COST");
+            var finished = awaitPromptVideo(path, id, token);
+            assertThat(finished.path("status").asText()).isEqualTo("COMPLETED");
+            assertThat(finished.path("completedScenes").asInt()).isEqualTo(1);
+            assertThat(VEO_SUBMISSIONS).singleElement().asString()
+                    .contains("해 질 무렵 바닷가").doesNotContain("오늘도 수고했어요");
+            assertThat(jdbc.queryForObject("select caption_ciphertext is null from tb_prompt_video where id=?",
+                    Boolean.class, UUID.fromString(id))).isTrue();
+            var response = http.send(HttpRequest.newBuilder(uri(path + "/" + id + "/download"))
+                    .header("Authorization", "Bearer " + token).GET().build(), HttpResponse.BodyHandlers.ofByteArray());
+            assertThat(response.statusCode()).isEqualTo(200);
+            var file = java.nio.file.Files.createTempFile(TEST_STORAGE, "low-cost-", ".mp4");
+            java.nio.file.Files.write(file, response.body());
+            assertThat(inspectOutput(file).path("format").path("duration").asDouble())
+                    .isCloseTo(30, org.assertj.core.data.Offset.offset(0.08));
+        } finally {
+            clearPromptBudget();
+        }
+    }
+
+    @Test
     void failedSceneSubmissionDoesNotRepeatOrPublishPartialOutput() throws Exception {
         String path = "/admin/shorts/prompt-videos";
         String token = admin.access();
