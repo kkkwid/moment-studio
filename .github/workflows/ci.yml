@@ -55,7 +55,7 @@ jobs:
           ./scripts/init-local.sh
           ./scripts/start.sh
       - name: 브라우저 통합 테스트
-        run: ./scripts/test-browser.sh
+        run: ./scripts/test-browser.sh -- --reporter=line,github
       - name: 테스트 서비스 종료
         if: always()
         run: |
