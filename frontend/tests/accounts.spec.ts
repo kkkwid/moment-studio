@@ -207,15 +207,14 @@ async function loginAdministrator(page: Page) {
   const initial = process.env.MOMENT_BROWSER_ADMIN_PASSWORD
   const changed = process.env.MOMENT_BROWSER_ADMIN_NEW_PASSWORD
   if (!adminLogin || !initial) throw new Error('테스트 관리자 계정 환경변수가 필요합니다.')
-  await login(page, adminLogin, initial)
-  let outcome = page.getByRole('heading', { name: /반갑습니다\.|비밀번호 변경/ })
-  await expect(outcome.or(page.getByRole('alert'))).toBeVisible()
-  if (await page.getByRole('alert').isVisible()) {
-    if (!changed) throw new Error('변경된 테스트 비밀번호를 확인해 주세요.')
-    await login(page, adminLogin, changed)
-    outcome = page.getByRole('heading', { name: /반갑습니다\.|비밀번호 변경/ })
-    await expect(outcome).toBeVisible()
+  const outcome = page.getByRole('heading', { name: /반갑습니다\.|비밀번호 변경/ })
+  const invalidCredentials = page.getByRole('alert').filter({ hasText: /아이디 또는 비밀번호/ })
+  await login(page, adminLogin, changed || initial)
+  await expect(outcome.or(invalidCredentials)).toBeVisible()
+  if (changed && await invalidCredentials.isVisible()) {
+    await login(page, adminLogin, initial)
   }
+  await expect(outcome).toBeVisible()
   if (new URL(page.url()).pathname === '/change-password') {
     if (!changed) throw new Error('초기 관리자 비밀번호 변경에 사용할 테스트 값이 필요합니다.')
     await page.getByLabel('현재 비밀번호', { exact: true }).fill(initial)
