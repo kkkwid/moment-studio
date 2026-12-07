@@ -4,7 +4,7 @@ import { MediaModerationConsent, useMediaModeration } from './MediaModeration'
 import type { FormEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowLeft, FolderOpen, Link2, Sparkles, Upload } from 'lucide-react'
-import { Link, Navigate, useNavigate, useParams } from 'react-router-dom'
+import { Link, NavLink, Navigate, Outlet, useNavigate, useParams } from 'react-router-dom'
 import { api, errorMessage } from './api'
 import { bytesText, Pager, VideoResult } from './Projects'
 import { dateText, Field, Notice } from './ui'
@@ -40,30 +40,24 @@ const isActive = (clip: Clip) => clip.status === 'QUEUED' || clip.status === 'RE
 const available = (clip: Clip) => clip.status === 'COMPLETED' && !!clip.expiresAt && Date.parse(clip.expiresAt) > Date.now()
 const initialCut: DraftCut = { start: '0', length: '30', caption: '' }
 
-export function ShortsHome() {
+export function ShortsLayout() {
   return <main className="workspace-main">
     <Link className="back-link" to="/admin"><ArrowLeft size={16} /> 관리자</Link>
     <div className="page-heading"><h1>Shorts Studio</h1></div>
-    <div className="link-cards">
-      <Link className="panel link-card" to={workflows.UPLOAD.route}>
-        <Upload /><div><h2>{workflows.UPLOAD.label}</h2><p>내 파일을 올리고 하이라이트 구간을 편집합니다.</p></div>
-      </Link>
-      <Link className="panel link-card" to={workflows.LINK.route}>
-        <Link2 /><div><h2>{workflows.LINK.label}</h2><p>지원되는 영상 파일 주소로 원본을 가져와 하이라이트를 추천받습니다.</p></div>
-      </Link>
-      <Link className="panel link-card" to={studio + '/prompt'}>
-        <Sparkles /><div><h2>프롬프트 영상 생성</h2><p>텍스트로 새 영상을 만들고 장면을 재생성합니다.</p></div>
-      </Link>
-    </div>
+    <nav aria-label="Shorts Studio 작업" className="shorts-tabs">
+      <NavLink to={workflows.UPLOAD.route}><Upload size={17} aria-hidden="true" /> 파일 업로드</NavLink>
+      <NavLink to={workflows.LINK.route}><Link2 size={17} aria-hidden="true" /> 영상 링크</NavLink>
+      <NavLink to={studio + '/prompt'}><Sparkles size={17} aria-hidden="true" /> 프롬프트 생성</NavLink>
+    </nav>
+    <Outlet />
   </main>
 }
 
 export function ShortsPrompt({ accountId }: { accountId: string }) {
-  return <main className="workspace-main">
-    <Link className="back-link" to={studio}><ArrowLeft size={16} /> Shorts Studio</Link>
-    <div className="page-heading"><h1>프롬프트 영상 생성</h1></div>
+  return <section>
+    <div className="page-heading"><h2>프롬프트 영상 생성</h2></div>
     <PromptVideos accountId={accountId} />
-  </main>
+  </section>
 }
 
 export function ShortsProjects({ accountId, workflow }: { accountId: string; workflow: Workflow }) {
@@ -89,9 +83,8 @@ export function ShortsProjects({ accountId, workflow }: { accountId: string; wor
     create.mutate(new FormData(event.currentTarget))
   }
 
-  return <main className="workspace-main">
-    <Link className="back-link" to={studio}><ArrowLeft size={16} /> Shorts Studio</Link>
-    <div className="page-heading"><h1>{workflows[workflow].label}</h1></div>
+  return <section>
+    <div className="page-heading"><h2>{workflows[workflow].label}</h2></div>
     {workflow === 'LINK' && <p className="intro">허용된 영상 파일 주소에서 원본을 가져옵니다. YouTube·네이버 TV의 일반 페이지는 출처로 저장할 수 있습니다.</p>}
     <form className="panel project-section shorts-form" onSubmit={submit}>
       <Field label="숏폼 프로젝트 이름" name="title" maxLength={100} required />
@@ -109,7 +102,7 @@ export function ShortsProjects({ accountId, workflow }: { accountId: string; wor
         <FolderOpen /><div><h2>{project.title}</h2><p>{dateText(project.updatedAt)}</p></div>
       </Link>)}</div>
     <Pager page={page} more={!!list.data?.hasMore} change={setPage} />
-  </main>
+  </section>
 }
 
 export function ShortsRoute({ accountId, workflow }: { accountId: string; workflow?: Workflow }) {
@@ -215,13 +208,13 @@ function ShortsProject({ accountId, id, routeWorkflow }: { accountId: string; id
     return <Navigate replace to={workflows[workflow].route + '/' + id} />
   }
 
-  return <main className="workspace-main">
+  return <section>
     <Link className="back-link" to={workflows[workflow].route}><ArrowLeft size={16} /> {workflows[workflow].label}</Link>
     {detail.isPending && <p role="status">프로젝트를 불러오는 중…</p>}
     <Notice>{detail.error && errorMessage(detail.error)}</Notice>
     {detail.data && <>
       <div className="page-heading">
-        <h1>{detail.data.project.title}</h1>
+        <h2>{detail.data.project.title}</h2>
         <button className="button outline small" disabled={busy || active}
           onClick={() => { if (window.confirm('프로젝트와 포함된 원본 및 클립을 삭제할까요?')) remove.mutate() }}>프로젝트 삭제</button>
       </div>
@@ -358,5 +351,5 @@ function ShortsProject({ accountId, id, routeWorkflow }: { accountId: string; id
         </section>
       </div>
     </>}
-  </main>
+  </section>
 }

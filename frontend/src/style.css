@@ -238,6 +238,14 @@ td small { display: block; margin-top: 4px; }
 .editor-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px; }
 @media (max-width: 730px) { .editor-layout { grid-template-columns: 1fr; } }
 
+.shorts-tabs { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-bottom: 24px; border-bottom: 1px solid var(--line); }
+.shorts-tabs a {
+  display: inline-flex; min-height: 44px; align-items: center; gap: 7px; padding: 8px 10px;
+  border-bottom: 2px solid transparent; color: var(--muted); font-size: 14px; font-weight: 650;
+}
+.shorts-tabs a:hover { color: var(--text); background: var(--panel); }
+.shorts-tabs a[aria-current="page"] { border-bottom-color: var(--accent-text); color: var(--accent-text); }
+.shorts-tabs + section .page-heading > h2 { font-size: clamp(21px, 3vw, 30px); font-weight: 700; }
 .shorts-column, .shorts-form { display: grid; gap: 12px; min-width: 0; }
 .shorts-form > .button { justify-self: start; }
 .shorts-check { display: flex; align-items: center; gap: 8px; margin: 4px 0; }
