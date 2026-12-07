@@ -693,7 +693,7 @@ class AuthenticationTest {
         var template = body(expect(request("POST", base + "/edit-plan/suggest-template", options, admin.access(), null, false), 200));
         AI_RESPONSE.set(json.writeValueAsString(Map.of("status", "completed", "usage", Map.of("input_tokens", 40, "output_tokens", 75),
                 "output", List.of(Map.of("type", "message", "content", List.of(Map.of("type", "output_text", "text", template.toString())))))));
-        jdbc.update("update tb_service_settings set monthly_ai_budget_krw = 300");
+        jdbc.update("update tb_service_settings set monthly_ai_budget_krw = 400");
         try {
             settings.put("includeFrames", true);
             expect(request("POST", path, settings, admin.access(), null, false), 400);
@@ -748,6 +748,21 @@ class AuthenticationTest {
                 assertThat(image).isNotNull();
                 assertThat(Math.max(image.getWidth(), image.getHeight())).isLessThanOrEqualTo(384);
             }
+
+            for (int i = 0; i < 6; i++) {
+                String extraPhoto = storedSource(base, photo(0xff44aa01 + i), admin.access());
+                ((com.fasterxml.jackson.databind.node.ArrayNode) curated.path("omissions")).addObject()
+                        .put("sourceId", extraPhoto).put("reason", "선택한 동영상에 집중");
+            }
+            AI_RESPONSE.set(json.writeValueAsString(Map.of("status", "completed",
+                    "output", List.of(Map.of("type", "message", "content", List.of(Map.of("type", "output_text", "text", curated.toString())))))));
+            var limitedFrames = body(expect(request("POST", path, settings, admin.access(), null, false), 200));
+            assertThat(limitedFrames.path("origin").asText()).isEqualTo("OPENAI");
+            assertThat(limitedFrames.path("analyzedFrames").asInt()).isEqualTo(8);
+            var limitedContent = json.readTree(AI_REQUEST.get()).path("input").path(0).path("content");
+            assertThat(limitedContent.size()).isEqualTo(17);
+            assertThat(limitedContent.toString()).contains("sourceId=" + videoId + ", timeMs=2400")
+                    .doesNotContain("sourceId=" + videoId + ", timeMs=12000");
 
             settings.put("includeFrames", false);
             AI_RESPONSE.set(null);

@@ -28,7 +28,7 @@ export function EditSuggestion({ path, plan, sources, disabled, apply }: {
     },
   })
   const suggested = proposal.data?.suggestion
-  const labels = new Map(sources.map(({ id, label }) => [id, label]))
+  const sourcesById = new Map(sources.map((source) => [source.id, source]))
 
   return <fieldset className="panel project-section editor-options editor-proposal" disabled={disabled || proposal.isPending}>
     <legend>자동 편집 제안</legend>
@@ -62,7 +62,7 @@ export function EditSuggestion({ path, plan, sources, disabled, apply }: {
         proposal.reset()
       }} /> 사진과 동영상 대표 프레임 분석</label>
       {includeFrames && <>
-        <p className="intro">최대 8장의 축소 이미지가 전송됩니다. 동영상은 중간 시점의 한 장을 사용합니다.</p>
+        <p className="intro">최대 8장의 축소 이미지가 전송됩니다. 20초 이상 동영상은 여러 시점을 비교해 다른 장면을 우선 고릅니다.</p>
         <label className="shorts-check"><input type="checkbox" checked={frameConsent}
           onChange={(event) => { setFrameConsent(event.target.checked); proposal.reset() }} />
           축소한 사진과 동영상 대표 프레임을 OpenAI에 보내는 데 동의합니다.
@@ -82,10 +82,16 @@ export function EditSuggestion({ path, plan, sources, disabled, apply }: {
       {!!proposal.data?.analyzedFrames && <p className="intro">대표 프레임 {proposal.data.analyzedFrames}장 참고</p>}
       <details className="upload-log"><summary>제안 장면 및 제외 원본 {suggested.omissions.length}개</summary>
         <ul>
-          {suggested.plan.scenes.map((scene, index) => <li key={scene.sourceId + index}>
-            {index + 1}. {labels.get(scene.sourceId) ?? '원본'} · {scene.length / 10}초
+          {suggested.plan.scenes.map((scene, index) => {
+            const source = sourcesById.get(scene.sourceId)
+            return <li key={scene.sourceId + index}>
+              {index + 1}. {source?.label ?? '원본'} · {scene.length / 10}초
+              {source?.durationMs != null && <> · 원본 {scene.start / 10}–{(scene.start + scene.length) / 10}초</>}
+            </li>
+          })}
+          {suggested.omissions.map((omission) => <li key={omission.sourceId}>
+            제외 · {sourcesById.get(omission.sourceId)?.label ?? '원본'} · {omission.reason}
           </li>)}
-          {suggested.omissions.map((omission) => <li key={omission.sourceId}>제외 · {labels.get(omission.sourceId) ?? '원본'}</li>)}
         </ul>
       </details>
       <p className="intro">적용하면 현재 타임라인을 교체합니다. 적용한 뒤 편집 내용을 저장할 수 있습니다.</p>
