@@ -3,14 +3,19 @@ import { PromptVideos } from './PromptVideos'
 import { MediaModerationConsent, useMediaModeration } from './MediaModeration'
 import type { FormEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowLeft, FolderOpen } from 'lucide-react'
-import { Link, useNavigate, useParams } from 'react-router-dom'
+import { ArrowLeft, FolderOpen, Link2, Sparkles, Upload } from 'lucide-react'
+import { Link, Navigate, useNavigate, useParams } from 'react-router-dom'
 import { api, errorMessage } from './api'
 import { bytesText, Pager, VideoResult } from './Projects'
 import { dateText, Field, Notice } from './ui'
 
 const studio = '/admin/shorts'
 const projectsPath = studio + '/projects'
+type Workflow = 'UPLOAD' | 'LINK'
+const workflows = {
+  UPLOAD: { route: studio + '/upload', label: '파일 업로드 편집' },
+  LINK: { route: studio + '/links', label: '영상 링크 하이라이트' },
+} as const
 const maxClips = 20
 const statusText = { QUEUED: '대기 중', RENDERING: '생성 중', COMPLETED: '생성 완료', FAILED: '생성 실패', CANCELLED: '취소됨' }
 const aspectText = { PORTRAIT: '세로 9:16', SOCIAL: '세로 4:5', SQUARE: '정사각형 1:1', LANDSCAPE: '가로 16:9' }
@@ -28,28 +33,55 @@ type Clip = {
 type Settings = {
   aspect: keyof typeof aspectText; quality: 'HD' | 'FHD'; fit: 'CROP' | 'FIT' | 'BLUR'
 }
-type Detail = { project: Project; source: Source | null; clips: Clip[]; reference: { platform: string; url: string } | null }
+type LinkSource = { source: Source | null; reference: { platform: string; url: string } | null }
+type Detail = LinkSource & { project: Project; clips: Clip[]; workflow: Workflow | null }
 const defaultSettings: Settings = { aspect: 'PORTRAIT', quality: 'HD', fit: 'CROP' }
 const isActive = (clip: Clip) => clip.status === 'QUEUED' || clip.status === 'RENDERING'
 const available = (clip: Clip) => clip.status === 'COMPLETED' && !!clip.expiresAt && Date.parse(clip.expiresAt) > Date.now()
 const initialCut: DraftCut = { start: '0', length: '30', caption: '' }
 
-export function ShortsProjects({ accountId }: { accountId: string }) {
+export function ShortsHome() {
+  return <main className="workspace-main">
+    <Link className="back-link" to="/admin"><ArrowLeft size={16} /> 관리자</Link>
+    <div className="page-heading"><h1>Shorts Studio</h1></div>
+    <div className="link-cards">
+      <Link className="panel link-card" to={workflows.UPLOAD.route}>
+        <Upload /><div><h2>{workflows.UPLOAD.label}</h2><p>내 파일을 올리고 하이라이트 구간을 편집합니다.</p></div>
+      </Link>
+      <Link className="panel link-card" to={workflows.LINK.route}>
+        <Link2 /><div><h2>{workflows.LINK.label}</h2><p>지원되는 영상 파일 주소로 원본을 가져와 하이라이트를 추천받습니다.</p></div>
+      </Link>
+      <Link className="panel link-card" to={studio + '/prompt'}>
+        <Sparkles /><div><h2>프롬프트 영상 생성</h2><p>텍스트로 새 영상을 만들고 장면을 재생성합니다.</p></div>
+      </Link>
+    </div>
+  </main>
+}
+
+export function ShortsPrompt({ accountId }: { accountId: string }) {
+  return <main className="workspace-main">
+    <Link className="back-link" to={studio}><ArrowLeft size={16} /> Shorts Studio</Link>
+    <div className="page-heading"><h1>프롬프트 영상 생성</h1></div>
+    <PromptVideos accountId={accountId} />
+  </main>
+}
+
+export function ShortsProjects({ accountId, workflow }: { accountId: string; workflow: Workflow }) {
   const [page, setPage] = useState(0)
   const client = useQueryClient()
   const navigate = useNavigate()
-  const key = ['shorts-projects', accountId]
+  const key = ['shorts-projects', accountId, workflow]
   const list = useQuery({
     queryKey: [...key, page],
-    queryFn: async () => (await api.get<{ items: Project[]; hasMore: boolean }>(projectsPath, { params: { page } })).data,
+    queryFn: async () => (await api.get<{ items: Project[]; hasMore: boolean }>(projectsPath, { params: { page, workflow } })).data,
   })
   const create = useMutation({
     mutationFn: async (form: FormData) => (await api.post<Project>(projectsPath, {
-      title: form.get('title'), rightsConfirmed: form.has('rights'),
+      title: form.get('title'), rightsConfirmed: form.has('rights'), workflow,
     })).data,
     onSuccess: (project) => {
       void client.invalidateQueries({ queryKey: key })
-      navigate(studio + '/' + project.id)
+      navigate(workflows[workflow].route + '/' + project.id)
     },
   })
   function submit(event: FormEvent<HTMLFormElement>) {
@@ -58,9 +90,9 @@ export function ShortsProjects({ accountId }: { accountId: string }) {
   }
 
   return <main className="workspace-main">
-    <Link className="back-link" to="/admin"><ArrowLeft size={16} /> 관리자</Link>
-    <div className="page-heading"><h1>Shorts Studio</h1></div>
-    <PromptVideos accountId={accountId} />
+    <Link className="back-link" to={studio}><ArrowLeft size={16} /> Shorts Studio</Link>
+    <div className="page-heading"><h1>{workflows[workflow].label}</h1></div>
+    {workflow === 'LINK' && <p className="intro">허용된 영상 파일 주소에서 원본을 가져옵니다. YouTube·네이버 TV의 일반 페이지는 출처로 저장할 수 있습니다.</p>}
     <form className="panel project-section shorts-form" onSubmit={submit}>
       <Field label="숏폼 프로젝트 이름" name="title" maxLength={100} required />
       <label className="shorts-check"><input type="checkbox" name="rights" required />
@@ -73,19 +105,19 @@ export function ShortsProjects({ accountId }: { accountId: string }) {
     <Notice>{list.error && errorMessage(list.error)}</Notice>
     {list.data?.items.length === 0 && <p className="table-state">이 페이지에 숏폼 프로젝트가 없습니다.</p>}
     <div className="link-cards">{list.data?.items.map((project) =>
-      <Link className="panel link-card" to={studio + '/' + project.id} key={project.id}>
+      <Link className="panel link-card" to={workflows[workflow].route + '/' + project.id} key={project.id}>
         <FolderOpen /><div><h2>{project.title}</h2><p>{dateText(project.updatedAt)}</p></div>
       </Link>)}</div>
     <Pager page={page} more={!!list.data?.hasMore} change={setPage} />
   </main>
 }
 
-export function ShortsRoute({ accountId }: { accountId: string }) {
+export function ShortsRoute({ accountId, workflow }: { accountId: string; workflow?: Workflow }) {
   const id = useParams().id!
-  return <ShortsProject key={id} accountId={accountId} id={id} />
+  return <ShortsProject key={id} accountId={accountId} id={id} routeWorkflow={workflow} />
 }
 
-function ShortsProject({ accountId, id }: { accountId: string; id: string }) {
+function ShortsProject({ accountId, id, routeWorkflow }: { accountId: string; id: string; routeWorkflow?: Workflow }) {
   const path = projectsPath + '/' + id
   const client = useQueryClient()
   const navigate = useNavigate()
@@ -111,19 +143,22 @@ function ShortsProject({ accountId, id }: { accountId: string; id: string }) {
     },
     onSuccess: refresh,
   })
-  const link = useMutation({
-    mutationFn: async (form: FormData) => api.post(path + '/link', {
-      url: form.get('url'), rightsConfirmed: form.has('linkRights'), moderationConsent: moderation.consent,
-    }, { timeout: 180_000 }),
-    onSuccess: refresh,
-  })
   const suggest = useMutation({
-    mutationFn: async ({ form, visual }: { form: FormData; visual: boolean }) => {
-      const request = { seconds: Number(form.get('seconds')), count: Number(form.get('count')) || null }
+    mutationFn: async ({ seconds, count, visual }: { seconds: number; count: number | null; visual: boolean }) => {
+      const request = { seconds, count }
       if (visual) return (await api.post<{ cuts: Cut[]; mode: 'EVEN' | 'VISUAL' }>(path + '/highlights', request)).data
       return { cuts: (await api.post<Cut[]>(path + '/suggest', request)).data, mode: null }
     },
     onSuccess: (value) => setCuts(value.cuts.map(toDraft)),
+  })
+  const link = useMutation({
+    mutationFn: async (form: FormData) => (await api.post<LinkSource>(path + '/link', {
+      url: form.get('url'), rightsConfirmed: form.has('linkRights'), moderationConsent: moderation.consent,
+    }, { timeout: 180_000 })).data,
+    onSuccess: async (result) => {
+      await refresh()
+      if (result.source) suggest.mutate({ seconds: 30, count: 1, visual: true })
+    },
   })
   const render = useMutation({
     mutationFn: async (input: Cut[]) => api.post(path + '/clips', { settings, cuts: input }),
@@ -155,9 +190,10 @@ function ShortsProject({ accountId, id }: { accountId: string; id: string }) {
     mutationFn: () => api.delete(path),
     onSuccess: () => {
       void client.invalidateQueries({ queryKey: ['shorts-projects', accountId] })
-      navigate(studio)
+      navigate(routeWorkflow ? workflows[routeWorkflow].route : studio)
     },
   })
+  const workflow = detail.data?.workflow ?? (detail.data?.reference ? 'LINK' : 'UPLOAD')
   const source = detail.data?.source
   const clips = detail.data?.clips ?? []
   const active = clips.some(isActive)
@@ -175,8 +211,12 @@ function ShortsProject({ accountId, id }: { accountId: string; id: string }) {
     })))
   }
 
+  if (detail.data && routeWorkflow !== workflow) {
+    return <Navigate replace to={workflows[workflow].route + '/' + id} />
+  }
+
   return <main className="workspace-main">
-    <Link className="back-link" to={studio}><ArrowLeft size={16} /> Shorts Studio</Link>
+    <Link className="back-link" to={workflows[workflow].route}><ArrowLeft size={16} /> {workflows[workflow].label}</Link>
     {detail.isPending && <p role="status">프로젝트를 불러오는 중…</p>}
     <Notice>{detail.error && errorMessage(detail.error)}</Notice>
     {detail.data && <>
@@ -189,11 +229,11 @@ function ShortsProject({ accountId, id }: { accountId: string; id: string }) {
       <div className="project-layout">
         <div className="shorts-column">
           <section className="panel project-section shorts-form">
-            <h2>원본 동영상</h2>
+            <h2>{workflow === 'LINK' ? '영상 링크' : '원본 동영상'}</h2>
             {source ? <div>
               <strong>{source.label}</strong>
               <p className="intro">{(source.durationMs / 1000).toFixed(1)}초 · {bytesText(source.bytes)} · {dateText(source.expiresAt)}까지 보관</p>
-            </div> : <form className="shorts-form" onSubmit={(event) => {
+            </div> : workflow === 'UPLOAD' ? <form className="shorts-form" onSubmit={(event) => {
               event.preventDefault()
               const file = new FormData(event.currentTarget).get('source')
               if (moderation.canUpload && file instanceof File && file.size) upload.mutate(file)
@@ -203,33 +243,35 @@ function ShortsProject({ accountId, id }: { accountId: string; id: string }) {
               <MediaModerationConsent moderation={moderation} busy={upload.isPending} />
               <button className="button primary" disabled={busy || !moderation.canUpload}>원본 업로드</button>
               {upload.isPending && <progress aria-label="원본 업로드 진행률" value={progress} max={100} />}
-            </form>}
-            <Notice>{upload.error && errorMessage(upload.error)}</Notice>
-            <h3>영상 링크</h3>
-            {detail.data?.reference && <p className="intro">
-              <a href={detail.data.reference.url} target="_blank" rel="noreferrer">
-                {detail.data.reference.platform === 'YOUTUBE' ? 'YouTube 출처 영상' : '네이버 TV 출처 영상'}
-              </a>
-            </p>}
-            <p className="intro">등록된 제공처의 직접 영상 URL은 원본으로 가져옵니다. YouTube와 네이버 TV는 출처를 등록한 뒤 권한 있는 원본을 업로드하세요.</p>
-            <form className="shorts-form" onSubmit={(event) => {
+              <Notice>{upload.error && errorMessage(upload.error)}</Notice>
+            </form> : <form className="shorts-form" onSubmit={(event) => {
               event.preventDefault()
               link.mutate(new FormData(event.currentTarget))
             }}>
+              <p className="intro">허용된 제공처의 직접 영상 URL을 입력하면 원본을 가져와 30초 하이라이트를 제안합니다.</p>
+              <p className="intro">YouTube·네이버 TV 페이지 링크는 출처로 저장됩니다. 편집하려면 다운로드가 허용된 직접 영상 주소를 입력하세요.</p>
               <Field label="영상 링크" name="url" type="url" maxLength={4000} required disabled={busy} />
               <label className="shorts-check"><input type="checkbox" name="linkRights" required disabled={busy} />
                 이 영상을 사용하고 편집할 권리가 있습니다.
               </label>
-              <button className="button outline" disabled={busy}>영상 링크 등록</button>
-            </form>
-            <Notice>{link.error && errorMessage(link.error)}</Notice>
+              <MediaModerationConsent moderation={moderation} busy={link.isPending} />
+              <button className="button primary" disabled={busy || !moderation.policy.data}>
+                {link.isPending ? '영상 링크 확인 중…' : '링크로 가져오기'}
+              </button>
+              <Notice>{link.error && errorMessage(link.error)}</Notice>
+              {detail.data.reference && <p className="intro" role="status">
+                <a href={detail.data.reference.url} target="_blank" rel="noreferrer">
+                  {detail.data.reference.platform === 'YOUTUBE' ? 'YouTube 출처 영상' : '네이버 TV 출처 영상'}
+                </a> 등록 완료 · 직접 영상 주소 대기 중
+              </p>}
+            </form>}
           </section>
           {source && <section className="panel project-section shorts-form" id="shorts-editor" tabIndex={-1}>
             <h2>클립 편집</h2>
             <form className="shorts-form" onSubmit={(event) => {
               event.preventDefault()
               const form = new FormData(event.currentTarget, (event.nativeEvent as SubmitEvent).submitter)
-              suggest.mutate({ form, visual: form.has('visual') })
+              suggest.mutate({ seconds: Number(form.get('seconds')), count: Number(form.get('count')) || null, visual: form.has('visual') })
             }}>
               <div className="editor-fields">
                 <Field label="제안 클립 길이 (초)" name="seconds" type="number" min={30} max={60} defaultValue={30} required />

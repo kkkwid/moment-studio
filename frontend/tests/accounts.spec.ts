@@ -273,6 +273,7 @@ test('Shorts Studio에서 두 세로 클립을 만들고 ZIP으로 다운로드'
   await loginAdministrator(page)
   await page.getByRole('link', { name: '관리자', exact: true }).click()
   await page.getByRole('link', { name: 'Shorts Studio', exact: true }).click()
+  await page.getByRole('link', { name: /파일 업로드 편집/ }).click()
 
   const title = '숏폼 테스트 ' + randomBytes(5).toString('hex')
   await page.getByLabel('숏폼 프로젝트 이름').fill(title)
@@ -280,10 +281,8 @@ test('Shorts Studio에서 두 세로 클립을 만들고 ZIP으로 다운로드'
   await page.getByRole('button', { name: '숏폼 프로젝트 만들기' }).click()
   await expect(page.getByRole('heading', { name: title, exact: true })).toBeVisible()
 
-  await page.getByLabel('영상 링크', { exact: true }).fill('https://tv.naver.com/v/123456')
-  await page.getByRole('checkbox', { name: '이 영상을 사용하고 편집할 권리가 있습니다.' }).check()
-  await page.getByRole('button', { name: '영상 링크 등록', exact: true }).click()
-  await expect(page.getByRole('link', { name: '네이버 TV 출처 영상' })).toHaveAttribute('href', 'https://tv.naver.com/v/123456')
+  await expect(page.getByLabel('영상 링크', { exact: true })).toHaveCount(0)
+  await expect(page.getByLabel('영상 프롬프트', { exact: true })).toHaveCount(0)
 
   const source = testInfo.outputPath('shorts-source.mp4')
   await mkdir(dirname(source), { recursive: true })
@@ -416,6 +415,8 @@ test('관리자가 프롬프트 숏폼 길이를 고르고 장면별 예약에 �
     }
   })
   await page.getByRole('link', { name: 'Shorts Studio', exact: true }).click()
+  await page.getByRole('link', { name: /프롬프트 영상 생성/ }).click()
+  await expect(page.getByLabel('숏폼 프로젝트 이름')).toHaveCount(0)
   await page.getByLabel('영상 프롬프트', { exact: true }).fill('파도가 밀려오는 해변')
   await page.getByRole('checkbox', { name: /1장면의 생성 비용/ }).check()
   await page.getByLabel('생성 영상 길이').selectOption('30-low')
@@ -453,6 +454,8 @@ test('완성된 숏폼에서 장면 번호와 새 프롬프트로 재생성을 �
     return route.fulfill({ status: 202, json: {} })
   })
   await page.getByRole('link', { name: 'Shorts Studio', exact: true }).click()
+  await page.getByRole('link', { name: /프롬프트 영상 생성/ }).click()
+  await expect(page.getByLabel('숏폼 프로젝트 이름')).toHaveCount(0)
   await page.getByRole('button', { name: '장면 다시 생성' }).click()
   await page.getByLabel('다시 만들 장면').selectOption('2')
   await page.getByLabel('장면 프롬프트').fill('해 질 무렵의 바다')
@@ -464,4 +467,48 @@ test('완성된 숏폼에서 장면 번호와 새 프롬프트로 재생성을 �
   expect((await request).postDataJSON()).toEqual({ prompt: '해 질 무렵의 바다', consent: true })
   await expect(page.getByText('2번 장면 재생성 · 1/1 완료')).toBeVisible()
   await expect(page.getByRole('button', { name: 'MP4 다운로드' })).toBeVisible()
+})
+
+test('영상 링크 화면에서 출처를 표시하고 직접 가져온 영상의 하이라이트를 추천', async ({ page }) => {
+  await loginAdministrator(page)
+  await page.getByRole('link', { name: '관리자', exact: true }).click()
+  await page.getByRole('link', { name: 'Shorts Studio', exact: true }).click()
+  await page.getByRole('link', { name: /영상 링크 하이라이트/ }).click()
+
+  const title = '링크 하이라이트 ' + randomBytes(5).toString('hex')
+  await page.getByLabel('숏폼 프로젝트 이름').fill(title)
+  await page.getByRole('checkbox', { name: /사용하고 편집할 권리/ }).check()
+  await page.getByRole('button', { name: '숏폼 프로젝트 만들기' }).click()
+  await expect(page.getByRole('heading', { name: title, exact: true })).toBeVisible()
+  await expect(page.getByLabel('원본 동영상 선택')).toHaveCount(0)
+  await expect(page.getByLabel('영상 프롬프트', { exact: true })).toHaveCount(0)
+
+  await page.getByLabel('영상 링크', { exact: true }).fill('https://tv.naver.com/v/123456')
+  await page.getByRole('checkbox', { name: '이 영상을 사용하고 편집할 권리가 있습니다.' }).check()
+  await page.getByRole('button', { name: '링크로 가져오기' }).click()
+  await expect(page.getByRole('link', { name: '네이버 TV 출처 영상' })).toHaveAttribute('href', 'https://tv.naver.com/v/123456')
+  await expect(page.getByText(/직접 영상 주소 대기 중/)).toBeVisible()
+  await expect(page.getByRole('button', { name: '클립 생성', exact: true })).toHaveCount(0)
+
+  const projectId = new URL(page.url()).pathname.split('/').at(-1)!
+  const endpoint = '**/api/v1/admin/shorts/projects/' + projectId
+  const fixture = { id: 'test-link-source', label: '링크 원본', bytes: 2048, durationMs: 62000, expiresAt: '2099-12-07T00:00:00Z' }
+  let imported = false
+  await page.route(endpoint, async (route) => {
+    const response = await route.fetch()
+    await route.fulfill({ response, json: { ...(await response.json()), ...(imported ? { source: fixture } : {}) } })
+  })
+  await page.route(endpoint + '/link', (route) => {
+    imported = true
+    return route.fulfill({ json: { source: fixture, reference: null } })
+  })
+  await page.route(endpoint + '/highlights', (route) => route.fulfill({
+    json: { mode: 'VISUAL', cuts: [{ start: 40, length: 300, caption: '' }] },
+  }))
+  await page.getByLabel('영상 링크', { exact: true }).fill('https://videos.pexels.com/test-video.mp4')
+  const suggestions = page.waitForRequest((request) => request.url().endsWith('/highlights') && request.method() === 'POST')
+  await page.getByRole('button', { name: '링크로 가져오기' }).click()
+  expect((await suggestions).postDataJSON()).toEqual({ seconds: 30, count: 1 })
+  await expect(page.getByText('화면이 다른 구간 1개를 추천했습니다.')).toBeVisible()
+  await expect(page.getByRole('button', { name: '클립 생성', exact: true })).toBeEnabled()
 })

@@ -8,7 +8,7 @@ import { PasswordPage } from './AuthPages'
 import { ProjectRoute, ProjectsPage } from './Projects'
 import { EditorRoute } from './Editor'
 import { AccountVideoPolicy, AdminVideoPolicy } from './VideoPolicy'
-import { ShortsProjects, ShortsRoute } from './Shorts'
+import { ShortsHome, ShortsProjects, ShortsPrompt, ShortsRoute } from './Shorts'
 import { WithdrawPage } from './WithdrawPage'
 import { AuditPage, ServiceNotice, ServiceSettingsPage, VideoOverview } from './AdminOperations'
 import { AdminJobs } from './AdminJobs'
@@ -84,7 +84,12 @@ export function Workspace({ account }: { account: Account }) {
         <Route path="/admin/audit" element={<AuditPage accountId={account.id} />} />
         <Route path="/admin/media-reviews" element={<MediaReviewPage accountId={account.id} />} />
         <Route path="/admin/video-jobs" element={<AdminJobs accountId={account.id} />} />
-        <Route path="/admin/shorts" element={<ShortsProjects accountId={account.id} />} />
+        <Route path="/admin/shorts" element={<ShortsHome />} />
+        <Route path="/admin/shorts/upload" element={<ShortsProjects accountId={account.id} workflow="UPLOAD" />} />
+        <Route path="/admin/shorts/links" element={<ShortsProjects accountId={account.id} workflow="LINK" />} />
+        <Route path="/admin/shorts/prompt" element={<ShortsPrompt accountId={account.id} />} />
+        <Route path="/admin/shorts/upload/:id" element={<ShortsRoute accountId={account.id} workflow="UPLOAD" />} />
+        <Route path="/admin/shorts/links/:id" element={<ShortsRoute accountId={account.id} workflow="LINK" />} />
         <Route path="/admin/shorts/:id" element={<ShortsRoute accountId={account.id} />} />
         <Route path="/admin/members" element={<MembersPage accountId={account.id} />} />
       </>}
