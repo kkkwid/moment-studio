@@ -2,6 +2,8 @@ package studio.moment.video;
 
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.AssertTrue;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
@@ -17,7 +19,11 @@ import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.Duration;
 import java.util.List;
+import java.util.HashSet;
 import java.util.UUID;
+import java.util.zip.Deflater;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.io.FileSystemResource;
 import org.springframework.http.*;
@@ -32,6 +38,7 @@ import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody;
 import studio.moment.admin.AdminAccess;
 import studio.moment.admin.ServiceSettings;
 import studio.moment.common.ApiError;
@@ -52,6 +59,30 @@ class PromptVideoController {
     @ResponseStatus(HttpStatus.ACCEPTED)
     PromptVideos.Video create(@AuthenticationPrincipal Jwt token, @Valid @RequestBody PromptVideos.Request request) {
         return videos.create(AdminAccess.Actor.from(token), request);
+    }
+
+    @PostMapping("/batch")
+    @ResponseStatus(HttpStatus.ACCEPTED)
+    List<PromptVideos.Video> createBatch(@AuthenticationPrincipal Jwt token, @Valid @RequestBody PromptVideos.Batch request) {
+        return videos.createBatch(AdminAccess.Actor.from(token), request);
+    }
+
+    @GetMapping("/archive")
+    ResponseEntity<StreamingResponseBody> archive(@AuthenticationPrincipal Jwt token, @RequestParam List<UUID> clips) throws IOException {
+        var paths = videos.archiveFiles(ProjectController.owner(token), clips);
+        StreamingResponseBody stream = output -> {
+            try (var zip = new ZipOutputStream(output)) {
+                zip.setLevel(Deflater.NO_COMPRESSION);
+                for (int i = 0; i < paths.size(); i++) {
+                    zip.putNextEntry(new ZipEntry("short-" + clips.get(i) + ".mp4"));
+                    Files.copy(paths.get(i), zip);
+                    zip.closeEntry();
+                }
+            }
+        };
+        return ResponseEntity.ok().contentType(MediaType.parseMediaType("application/zip"))
+                .header(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.attachment().filename("prompt-highlights.zip").build().toString())
+                .header("X-Accel-Buffering", "no").cacheControl(CacheControl.noStore()).body(stream);
     }
 
     @PostMapping("/{id}/scenes/{scene}/regenerate")
@@ -75,6 +106,7 @@ class PromptVideos {
     enum Mode { FULL, LOW_COST }
     record Request(@NotBlank @Size(max = 2000) String prompt, @NotNull @Pattern(regexp = "9:16|16:9") String aspect,
                    @AssertTrue boolean consent, Integer seconds, Mode mode, @Size(max = 100) String caption) {}
+    record Batch(@NotNull @Valid Request video, @Min(1) @Max(MAX_RESULTS) int count) {}
     record Regenerate(@NotBlank @Size(max = 2000) String prompt, @AssertTrue boolean consent, @Size(max = 100) String caption) {}
     record Video(UUID id, String status, String aspect, String errorCode, Instant createdAt, Instant expiresAt,
                  int seconds, int totalScenes, int completedScenes, Mode mode, Integer replacementScene, boolean canRegenerate) {}
@@ -86,6 +118,8 @@ class PromptVideos {
     }
     private static final int PROVIDER_SECONDS = 8;
     private static final int MAX_SCENES = 8;
+    private static final int MAX_RESULTS = 3;
+    private static final long MAX_ARCHIVE_BYTES = 256L * 1024 * 1024;
     private static final int TRIM_UNITS = 75;
     private static final int LOW_COST_SECONDS = 30;
     private static final int STILL_COUNT = 3;
@@ -150,6 +184,15 @@ class PromptVideos {
 
     @Transactional
     public Video create(AdminAccess.Actor actor, Request request) {
+        return enqueueBatch(actor, request, 1).getFirst();
+    }
+
+    @Transactional
+    public List<Video> createBatch(AdminAccess.Actor actor, Batch request) {
+        return enqueueBatch(actor, request.video(), request.count());
+    }
+
+    private List<Video> enqueueBatch(AdminAccess.Actor actor, Request request, int count) {
         requireCreation(actor);
         int seconds = request.seconds() == null ? PROVIDER_SECONDS : request.seconds();
         if (seconds != PROVIDER_SECONDS && seconds != 30 && seconds != 45 && seconds != 60) {
@@ -157,8 +200,12 @@ class PromptVideos {
         }
         Mode mode = request.mode() == null ? Mode.FULL : request.mode();
         String caption = caption(mode, seconds, request.caption());
-        reserve(actor.id(), mode == Mode.LOW_COST ? 1 : sceneCount(seconds));
-        return enqueue(UUID.randomUUID(), actor.id(), request.prompt(), request.aspect(), seconds, mode, caption, null, null);
+        reserve(actor.id(), count * (mode == Mode.LOW_COST ? 1 : sceneCount(seconds)));
+        var queued = new ArrayList<Video>(count);
+        for (int i = 0; i < count; i++) {
+            queued.add(enqueue(UUID.randomUUID(), actor.id(), request.prompt(), request.aspect(), seconds, mode, caption, null, null));
+        }
+        return queued;
     }
 
     @Transactional
@@ -236,7 +283,8 @@ class PromptVideos {
     }
 
     private boolean enabled() {
-        return provider.configured() && reserveKrw > 0 && reserveKrw <= Long.MAX_VALUE / MAX_SCENES && encryptionKey.getBytes(java.nio.charset.StandardCharsets.UTF_8).length >= 32;
+        return provider.configured() && reserveKrw > 0 && reserveKrw <= Long.MAX_VALUE / (MAX_SCENES * MAX_RESULTS)
+                && encryptionKey.getBytes(java.nio.charset.StandardCharsets.UTF_8).length >= 32;
     }
 
     Path file(UUID owner, UUID id) {
@@ -247,6 +295,21 @@ class PromptVideos {
         Path path = storage.output(id);
         if (!available || !Files.isRegularFile(path)) throw missing();
         return path;
+    }
+
+    List<Path> archiveFiles(UUID owner, List<UUID> clips) throws IOException {
+        if (clips.isEmpty() || clips.size() > MAX_RESULTS || new HashSet<>(clips).size() != clips.size()) {
+            throw ApiError.invalid("서로 다른 프롬프트 영상 1~3개를 선택해 주세요.");
+        }
+        long total = 0;
+        var paths = new ArrayList<Path>(clips.size());
+        for (UUID id : clips) {
+            var path = file(owner, id);
+            total += Files.size(path);
+            if (total > MAX_ARCHIVE_BYTES) throw ApiError.invalid("선택한 영상의 합계가 256 MiB를 초과했습니다.");
+            paths.add(path);
+        }
+        return paths;
     }
 
     private static ApiError missing() {

@@ -294,8 +294,13 @@ test('Shorts Studio에서 두 세로 클립을 만들고 ZIP으로 다운로드'
   await page.getByLabel('원본 동영상 선택').setInputFiles(source)
   await page.getByRole('button', { name: '원본 업로드' }).click()
   await expect(page.getByText('shorts-source.mp4', { exact: true })).toBeVisible()
+  await expect(page.getByRole('group', { name: '클립 2', exact: true })).toBeVisible()
+  await page.getByLabel('제안 클립 개수').fill('2')
+  await page.getByLabel('제안 클립 길이 (초)').fill('8')
   await page.getByRole('button', { name: '균등 구간 제안' }).click()
-  await expect(page.getByRole('group', { name: '클립 2' })).toBeVisible()
+  await expect(page.getByLabel('길이 (초)', { exact: true })).toHaveCount(2)
+  await expect(page.getByLabel('길이 (초)', { exact: true }).first()).toHaveValue('8')
+  await page.getByLabel('길이 (초)', { exact: true }).first().fill('11')
   await page.getByLabel('시작 (초)', { exact: true }).first().fill('0.5')
   await page.getByLabel('자막 (선택)').first().fill('숏폼 테스트 자막')
   await page.getByRole('button', { name: '클립 생성' }).click()
@@ -401,21 +406,22 @@ test('템플릿 제안을 미리 확인한 뒤 타임라인에 적용하고 저�
   await expect(page.getByText('생성 완료', { exact: true })).toBeVisible({ timeout: 30_000 })
 })
 
-test('관리자가 프롬프트 숏폼 길이를 고르고 장면별 예약에 동의', async ({ page }) => {
+test('관리자가 프롬프트 영상 여러 개의 비용에 동의하고 결과를 ZIP으로 받음', async ({ page }) => {
   await loginAdministrator(page)
   await page.getByRole('link', { name: '관리자', exact: true }).click()
   let created = false
-  await page.route('**/api/v1/admin/shorts/prompt-videos*', async (route) => {
-    if (route.request().method() === 'POST') {
-      created = true
-      await route.fulfill({ status: 202, json: {} })
-    } else {
-      await route.fulfill({ json: { enabled: true, hasMore: false, items: created ? [{
-        id: 'synthetic-render', status: 'ASSEMBLING', aspect: '9:16', seconds: 45,
-        totalScenes: 6, completedScenes: 6, errorCode: null, expiresAt: null, createdAt: '2026-12-07T00:00:00Z',
-      }] : [] } })
-    }
+  await page.route('**/api/v1/admin/shorts/prompt-videos?*', (route) => route.fulfill({
+    json: { enabled: true, hasMore: false, items: created ? ['synthetic-one', 'synthetic-two'].map((id) => ({
+      id, status: 'COMPLETED', aspect: '9:16', seconds: 45, totalScenes: 6, completedScenes: 6,
+      errorCode: null, expiresAt: '2099-12-07T00:00:00Z', createdAt: '2026-12-07T00:00:00Z',
+    })) : [] },
+  }))
+  await page.route('**/api/v1/admin/shorts/prompt-videos/batch', (route) => {
+    created = true
+    return route.fulfill({ status: 202, json: [] })
   })
+  await page.route('**/api/v1/admin/shorts/prompt-videos/archive?*', (route) =>
+    route.fulfill({ contentType: 'application/zip', body: 'test archive' }))
   await page.getByRole('link', { name: 'Shorts Studio', exact: true }).click()
   await page.getByRole('link', { name: '프롬프트 생성', exact: true }).click()
   await expect(page.getByLabel('숏폼 프로젝트 이름')).toHaveCount(0)
@@ -428,12 +434,21 @@ test('관리자가 프롬프트 숏폼 길이를 고르고 장면별 예약에 �
   const create = page.getByRole('button', { name: '프롬프트 영상 생성' })
   await expect(create).toBeDisabled()
   await page.getByRole('checkbox', { name: /6장면의 생성 비용/ }).check()
+  await page.getByLabel('생성 영상 개수').selectOption('2')
+  await expect(create).toBeDisabled()
+  await page.getByRole('checkbox', { name: /12장면의 생성 비용/ }).check()
   const request = page.waitForRequest((request) =>
-    request.url().endsWith('/api/v1/admin/shorts/prompt-videos') && request.method() === 'POST')
+    request.url().endsWith('/api/v1/admin/shorts/prompt-videos/batch') && request.method() === 'POST')
   await create.click()
-  expect((await request).postDataJSON()).toEqual({ prompt: '파도가 밀려오는 해변', aspect: '9:16', seconds: 45, consent: true })
-  await expect(page.getByText('장면 연결 중')).toBeVisible()
-  await expect(page.getByText('장면 6/6 완료')).toBeVisible()
+  expect((await request).postDataJSON()).toEqual({ count: 2, video: {
+    prompt: '파도가 밀려오는 해변', aspect: '9:16', seconds: 45, consent: true,
+  } })
+  await expect(page.getByRole('button', { name: 'MP4 다운로드' })).toHaveCount(2)
+  await page.getByRole('checkbox', { name: 'ZIP에 추가' }).first().check()
+  await page.getByRole('checkbox', { name: 'ZIP에 추가' }).last().check()
+  const download = page.waitForEvent('download')
+  await page.getByRole('button', { name: '선택한 영상 ZIP 다운로드 (2)' }).click()
+  expect((await download).suggestedFilename()).toBe('prompt-highlights.zip')
 })
 
 test('완성된 숏폼에서 장면 번호와 새 프롬프트로 재생성을 요청', async ({ page }) => {
@@ -471,7 +486,7 @@ test('완성된 숏폼에서 장면 번호와 새 프롬프트로 재생성을 �
   await expect(page.getByRole('button', { name: 'MP4 다운로드' })).toBeVisible()
 })
 
-test('영상 링크 화면에서 출처를 표시하고 직접 가져온 영상의 하이라이트를 추천', async ({ page }) => {
+test('영상 링크 화면에서 출처를 표시하고 YouTube 원본이 연결되면 하이라이트를 추천', async ({ page }) => {
   await loginAdministrator(page)
   await page.getByRole('link', { name: '관리자', exact: true }).click()
   await page.getByRole('link', { name: 'Shorts Studio', exact: true }).click()
@@ -510,23 +525,26 @@ test('영상 링크 화면에서 출처를 표시하고 직접 가져온 영상�
   const projectId = new URL(page.url()).pathname.split('/').at(-1)!
   const endpoint = '**/api/v1/admin/shorts/projects/' + projectId
   const fixture = { id: 'test-link-source', label: '링크 원본', bytes: 2048, durationMs: 62000, expiresAt: '2099-12-07T00:00:00Z' }
+  const youtubeUrl = 'https://www.youtube.com/watch?v=abcd1234XYZ'
+  const reference = { platform: 'YOUTUBE', url: youtubeUrl }
   let imported = false
   await page.route(endpoint, async (route) => {
     const response = await route.fetch()
-    await route.fulfill({ response, json: { ...(await response.json()), ...(imported ? { source: fixture } : {}) } })
+    await route.fulfill({ response, json: { ...(await response.json()), ...(imported ? { source: fixture, reference } : {}) } })
   })
   await page.route(endpoint + '/link', (route) => {
     imported = true
-    return route.fulfill({ json: { source: fixture, reference: null } })
+    return route.fulfill({ json: { source: fixture, reference } })
   })
   await page.route(endpoint + '/highlights', (route) => route.fulfill({
-    json: { mode: 'VISUAL', cuts: [{ start: 40, length: 300, caption: '' }] },
+    json: { mode: 'VISUAL', cuts: [{ start: 40, length: 120, caption: '' }, { start: 270, length: 160, caption: '' }] },
   }))
-  await page.getByLabel('영상 링크', { exact: true }).fill('https://videos.pexels.com/test-video.mp4')
+  await page.getByLabel('영상 링크', { exact: true }).fill(youtubeUrl)
   const suggestions = page.waitForRequest((request) => request.url().endsWith('/highlights') && request.method() === 'POST')
   await page.getByRole('button', { name: '링크로 가져오기' }).click()
-  expect((await suggestions).postDataJSON()).toEqual({ seconds: 30, count: 1 })
-  await expect(page.getByText('화면이 다른 구간 1개를 추천했습니다.')).toBeVisible()
+  expect((await suggestions).postDataJSON()).toEqual({ seconds: null, count: null })
+  await expect(page.getByText('화면이 다른 구간 2개를 추천했습니다.')).toBeVisible()
+  await expect(page.getByRole('link', { name: '출처 영상 열기' })).toHaveAttribute('href', youtubeUrl)
   await expect(page.getByRole('button', { name: '클립 생성', exact: true })).toBeEnabled()
 })
 

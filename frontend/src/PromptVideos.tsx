@@ -5,6 +5,7 @@ import { Pager } from './Projects'
 import { Notice, dateText } from './ui'
 
 const path = '/admin/shorts/prompt-videos'
+const maxResults = 3
 const active = ['QUEUED', 'SUBMITTING', 'GENERATING', 'ASSEMBLING']
 const durations = [
   { value: '8', seconds: 8, scenes: 1 },
@@ -35,6 +36,8 @@ export function PromptVideos({ accountId }: { accountId: string }) {
   const [prompt, setPrompt] = useState('')
   const [consent, setConsent] = useState(false)
   const [duration, setDuration] = useState(shortClip)
+  const [count, setCount] = useState(1)
+  const [selected, setSelected] = useState<string[]>([])
   const [caption, setCaption] = useState('')
   const lowCost = duration.value === '30-low'
   const [revision, setRevision] = useState<{ id: string; scene: number; prompt: string; caption: string; consent: boolean } | null>(null)
@@ -46,9 +49,14 @@ export function PromptVideos({ accountId }: { accountId: string }) {
     refetchInterval: (query) => query.state.data?.items.some((item) => active.includes(item.status)) ? 2500 : false,
   })
   const create = useMutation({
-    mutationFn: (aspect: FormDataEntryValue | null) => api.post(path, {
-      prompt, aspect, consent, seconds: duration.seconds, ...(lowCost ? { mode: 'LOW_COST', caption: caption.trim() } : {}),
-    }),
+    mutationFn: async (aspect: FormDataEntryValue | null) => {
+      const video = { prompt, aspect, consent, seconds: duration.seconds, ...(lowCost ? { mode: 'LOW_COST', caption: caption.trim() } : {}) }
+      if (count === 1) {
+        await api.post(path, video)
+      } else {
+        await api.post(path + '/batch', { video, count })
+      }
+    },
     onSuccess: () => {
       setPrompt('')
       setCaption('')
@@ -69,20 +77,23 @@ export function PromptVideos({ accountId }: { accountId: string }) {
     },
   })
   const download = useMutation({
-    mutationFn: async (id: string) => {
-      const { data } = await api.get<Blob>(path + '/' + id + '/download', { responseType: 'blob', timeout: 120_000 })
+    mutationFn: async ({ endpoint, filename }: { endpoint: string; filename: string }) => {
+      const { data } = await api.get<Blob>(path + endpoint, { responseType: 'blob', timeout: 120_000 })
       const url = URL.createObjectURL(data)
       const link = document.createElement('a')
       link.href = url
-      link.download = 'short-' + id + '.mp4'
+      link.download = filename
       link.click()
       setTimeout(() => URL.revokeObjectURL(url), 1000)
     },
   })
+  const ready = videos.data?.items.filter((item) =>
+    item.status === 'COMPLETED' && item.expiresAt && Date.parse(item.expiresAt) > Date.now()) ?? []
+  const selection = selected.filter((id) => ready.some((item) => item.id === id))
 
   return <section className="panel project-section shorts-form">
     <h2>프롬프트로 영상 만들기</h2>
-    <p className="intro">장면과 움직임을 입력하면 Google Veo로 영상을 만들고 MP4로 저장합니다.</p>
+    <p className="intro">장면과 움직임을 입력하면 Google Veo로 최대 {maxResults}개의 하이라이트 영상을 만듭니다.</p>
     {videos.data && !videos.data.enabled && <Notice>
       서버의 Gemini 영상 API 키, 프롬프트 암호화 키, 장면당 예약액을 확인해 주세요.
     </Notice>}
@@ -95,6 +106,13 @@ export function PromptVideos({ accountId }: { accountId: string }) {
         onChange={(event) => setPrompt(event.target.value)} /></label>
       <label className="field">생성 영상 비율<select name="aspect" defaultValue="9:16">
         <option value="9:16">세로 9:16</option><option value="16:9">가로 16:9</option>
+      </select></label>
+      <label className="field">생성 영상 개수<select value={count} onChange={(event) => {
+        setCount(Number(event.target.value))
+        setConsent(false)
+      }}>
+        {Array.from({ length: maxResults }, (_, index) => index + 1).map((amount) =>
+          <option value={amount} key={amount}>{amount}개</option>)}
       </select></label>
       <label className="field">생성 영상 길이<select value={duration.value} onChange={(event) => {
         setDuration(durations.find((item) => item.value === event.target.value) ?? shortClip)
@@ -110,7 +128,7 @@ export function PromptVideos({ accountId }: { accountId: string }) {
           onChange={(event) => setCaption(event.target.value)} /></label>
       </>}
       <label className="shorts-check"><input type="checkbox" checked={consent} onChange={(event) => setConsent(event.target.checked)} />
-        프롬프트를 Google에 보내고 {duration.scenes}장면의 생성 비용을 월 AI 예산에서 예약하는 데 동의합니다.
+        프롬프트를 Google에 보내고 {duration.scenes * count}장면의 생성 비용을 월 AI 예산에서 예약하는 데 동의합니다.
       </label>
       <button className="button primary" disabled={!consent || !prompt.trim() || (lowCost && !caption.trim()) || create.isPending ||
         activeGeneration || regenerate.isPending}>프롬프트 영상 생성</button>
@@ -119,6 +137,11 @@ export function PromptVideos({ accountId }: { accountId: string }) {
     <Notice>{create.error && errorMessage(create.error)}</Notice>
     <Notice>{download.error && errorMessage(download.error)}</Notice>
     <Notice>{regenerate.error && errorMessage(regenerate.error)}</Notice>
+    {ready.length > 0 && <button className="button outline small" type="button"
+      disabled={selection.length < 2 || download.isPending} onClick={() => {
+        const query = new URLSearchParams(selection.map((id) => ['clips', id]))
+        download.mutate({ endpoint: '/archive?' + query, filename: 'prompt-highlights.zip' })
+      }}>선택한 영상 ZIP 다운로드 ({selection.length})</button>}
     {!!videos.data?.items.length && <ul className="job-list">{videos.data.items.map((item) => <li key={item.id}>
       <div><strong>{statuses[item.status] ?? item.status}</strong>
         <small>{item.aspect} · {item.seconds}초{item.mode === 'LOW_COST' ? ' 저비용' : ''} · {dateText(item.createdAt)}</small>
@@ -127,8 +150,14 @@ export function PromptVideos({ accountId }: { accountId: string }) {
         ? <p className="intro">{item.replacementScene}번 장면 재생성 · {item.completedScenes}/1 완료</p>
         : item.totalScenes > 1 && <p className="intro">장면 {item.completedScenes}/{item.totalScenes} 완료</p>}
       {item.errorCode && <Notice>{errors[item.errorCode]}</Notice>}
-      {item.status === 'COMPLETED' && item.expiresAt && Date.parse(item.expiresAt) > Date.now() &&
-        <button className="button outline" type="button" disabled={download.isPending} onClick={() => download.mutate(item.id)}>MP4 다운로드</button>}
+      {ready.includes(item) && <div className="video-actions">
+        <label className="shorts-check"><input type="checkbox" checked={selection.includes(item.id)}
+          disabled={!selection.includes(item.id) && selection.length >= maxResults} onChange={(event) =>
+            setSelected(event.target.checked ? [...selection, item.id] : selection.filter((id) => id !== item.id))} />
+          ZIP에 추가</label>
+        <button className="button outline" type="button" disabled={download.isPending}
+          onClick={() => download.mutate({ endpoint: '/' + item.id + '/download', filename: 'short-' + item.id + '.mp4' })}>MP4 다운로드</button>
+      </div>}
       {videos.data?.enabled && item.canRegenerate && !activeGeneration && revision?.id !== item.id &&
         <button className="button outline" type="button" onClick={() =>
           setRevision({ id: item.id, scene: 1, prompt: '', caption: '', consent: false })}>장면 다시 생성</button>}

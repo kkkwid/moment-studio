@@ -113,8 +113,8 @@ class MediaService {
             if (usage.count() != 0) {
                 throw new ApiError(409, "SHORTS_SOURCE_EXISTS", "이미 원본이 등록된 프로젝트입니다.");
             }
-            if (staged.media().durationMs() == null || staged.media().durationMs() < 30_000) {
-                throw new ApiError(422, "SHORTS_SOURCE_DURATION", "30초 이상인 동영상을 등록해 주세요.");
+            if (staged.media().durationMs() == null || staged.media().durationMs() < ShortsStudio.MIN_CLIP_SECONDS * 1000) {
+                throw new ApiError(422, "SHORTS_SOURCE_DURATION", "5초 이상인 동영상을 등록해 주세요.");
             }
         }
         var duplicate = jdbc.queryForObject("""

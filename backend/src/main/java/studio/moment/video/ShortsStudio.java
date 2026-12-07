@@ -17,11 +17,14 @@ import studio.moment.common.ApiError;
 class ShortsStudio {
     static final ProjectService.Kind KIND = ProjectService.Kind.SHORTS;
     static final int MAX_CLIPS = 20;
+    static final int MIN_CLIP_SECONDS = 5;
+    private static final int MAX_CLIP_SECONDS = 120;
     private static final long MAX_ARCHIVE_BYTES = 1024L * 1024 * 1024;
 
     record Settings(@NotNull VideoJobs.Aspect aspect, @NotNull EditPlan.Quality quality, @NotNull EditPlan.Fit fit) {}
-    record Suggest(@Min(1) @Max(MAX_CLIPS) Integer count, @Min(30) @Max(60) int seconds) {}
-    record Cut(@Min(0) @Max(18000) int start, @Min(300) @Max(600) int length, @NotNull @Size(max = 200) String caption) {}
+    record Suggest(@Min(1) @Max(MAX_CLIPS) Integer count, @Min(MIN_CLIP_SECONDS) @Max(MAX_CLIP_SECONDS) Integer seconds) {}
+    record Cut(@Min(0) @Max(18000) int start, @Min(MIN_CLIP_SECONDS * 10) @Max(MAX_CLIP_SECONDS * 10) int length,
+               @NotNull @Size(max = 200) String caption) {}
     record HighlightSuggestion(String mode, List<Cut> cuts) {}
     record Batch(@NotNull @Valid Settings settings, @NotEmpty @Size(max = MAX_CLIPS) List<@NotNull @Valid Cut> cuts) {}
     record ClipEdit(Settings settings, Cut cut) {}
@@ -56,10 +59,14 @@ class ShortsStudio {
     }
 
     private static List<Cut> evenlySpaced(int duration, Suggest request) {
-        int length = request.seconds() * 10;
+        int requested = request.count() == null ? 5 : request.count();
+        int automaticCount = Math.max(1, Math.min(requested, duration / (request.count() == null ? 100 : MIN_CLIP_SECONDS * 10)));
+        int length = request.seconds() == null
+                ? Math.clamp(duration * 3 / (automaticCount * 4), MIN_CLIP_SECONDS * 10, 600)
+                : request.seconds() * 10;
         int capacity = duration / length;
         if (capacity == 0) throw ApiError.invalid("선택한 클립 길이가 원본 영상보다 깁니다.");
-        int count = Math.min(capacity, request.count() == null ? 5 : request.count());
+        int count = Math.min(capacity, request.seconds() == null ? automaticCount : requested);
         int free = duration - count * length;
         var result = new ArrayList<Cut>();
         for (int n = 0; n < count; n++) {
@@ -73,7 +80,7 @@ class ShortsStudio {
         var source = source(owner, project);
         int duration = source.durationMs() / 100;
         var fallback = evenlySpaced(duration, request);
-        int length = request.seconds() * 10;
+        int length = fallback.getFirst().length();
         try {
             var anchors = frames.capture(List.of(new EditPlan.Source(source.id(), source.label(),
                     source.format(), source.durationMs(), source.audio())));
@@ -84,6 +91,7 @@ class ShortsStudio {
                 addDistinct(cuts, new Cut(start, length, ""), fallback.size());
             }
             for (var cut : fallback) addDistinct(cuts, cut, fallback.size());
+            if (cuts.size() < fallback.size()) return new HighlightSuggestion("EVEN", fallback);
             cuts.sort(java.util.Comparator.comparingInt(Cut::start));
             return new HighlightSuggestion("VISUAL", cuts);
         } catch (InterruptedException failure) {
