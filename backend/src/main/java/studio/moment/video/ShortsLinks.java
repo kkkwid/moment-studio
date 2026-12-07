@@ -18,6 +18,7 @@ import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -42,23 +43,35 @@ class ShortsLinkController {
 
 @Service
 class ShortsLinks {
+    private static final String VIDEO_ID = "{videoId}";
     record Request(@NotBlank @Size(max = 4000) String url, @AssertTrue boolean rightsConfirmed, boolean moderationConsent) {}
     record Reference(String platform, String url) {}
     record Result(Reference reference, MediaService.Photo source) {}
 
-    private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
+    private final HttpClient http;
     private final Set<String> allowedHosts;
+    private final String youtubeOriginalTemplate;
     private final JdbcTemplate jdbc;
     private final ProjectService projects;
     private final MediaService media;
 
+    @Autowired
     ShortsLinks(JdbcTemplate jdbc, ProjectService projects, MediaService media,
-                @Value("${moment.shorts.import-hosts:}") String allowlist) {
+                @Value("${moment.shorts.import-hosts:}") String allowlist,
+                @Value("${moment.shorts.youtube-original-template:}") String youtubeOriginalTemplate) {
+        this(jdbc, projects, media, allowlist, youtubeOriginalTemplate,
+                HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build());
+    }
+
+    ShortsLinks(JdbcTemplate jdbc, ProjectService projects, MediaService media, String allowlist,
+                String youtubeOriginalTemplate, HttpClient http) {
         this.jdbc = jdbc;
         this.projects = projects;
         this.media = media;
+        this.http = http;
         this.allowedHosts = Arrays.stream(allowlist.split(",")).map(String::strip).map(s -> s.toLowerCase(Locale.ROOT))
                 .filter(s -> !s.isEmpty()).collect(Collectors.toUnmodifiableSet());
+        this.youtubeOriginalTemplate = validateYoutubeTemplate(youtubeOriginalTemplate.strip(), allowedHosts);
     }
 
     Reference find(UUID project) {
@@ -73,12 +86,27 @@ class ShortsLinks {
         var uri = parse(request.url().strip());
         var platform = platform(uri);
         if (platform != null) {
-            jdbc.update("""
-                    insert into tb_shorts_reference(project_id,platform,url) values (?,?,?)
-                    on conflict(project_id) do update set platform=excluded.platform,url=excluded.url
-                    """, id, platform.platform(), platform.url());
-            return new Result(platform, null);
+            if (!platform.platform().equals("YOUTUBE") || youtubeOriginalTemplate.isEmpty()) {
+                saveReference(id, platform);
+                return new Result(platform, null);
+            }
+            String videoId = URI.create(platform.url()).getRawQuery().substring("v=".length());
+            var original = URI.create(youtubeOriginalTemplate.replace(VIDEO_ID, videoId));
+            var source = importOriginal(owner, id, original, request.moderationConsent(), true);
+            saveReference(id, platform);
+            return new Result(platform, source);
         }
+        return new Result(null, importOriginal(owner, id, uri, request.moderationConsent(), false));
+    }
+
+    private void saveReference(UUID project, Reference reference) {
+        jdbc.update("""
+                insert into tb_shorts_reference(project_id,platform,url) values (?,?,?)
+                on conflict(project_id) do update set platform=excluded.platform,url=excluded.url
+                """, project, reference.platform(), reference.url());
+    }
+
+    private MediaService.Photo importOriginal(UUID owner, UUID id, URI uri, boolean moderationConsent, boolean youtubeArchive) {
         if (!allowedHosts.contains(uri.getHost().toLowerCase(Locale.ROOT))) {
             throw ApiError.invalid("직접 영상 링크는 서버에 등록된 제공처의 주소만 사용할 수 있습니다.");
         }
@@ -97,13 +125,15 @@ class ShortsLinks {
             var response = http.send(HttpRequest.newBuilder(uri).timeout(Duration.ofSeconds(12)).GET().build(),
                     HttpResponse.BodyHandlers.ofInputStream());
             try (var stream = response.body()) {
+                if (youtubeArchive && (response.statusCode() == 404 || response.statusCode() == 410)) {
+                    throw new ApiError(422, "SHORTS_YOUTUBE_ORIGINAL_MISSING", "원본 저장소에 이 YouTube 영상과 연결된 파일이 없습니다.");
+                }
                 if (response.statusCode() != 200) throw unavailable();
                 CompletableFuture.delayedExecutor(120, TimeUnit.SECONDS).execute(() -> {
                     try { stream.close(); } catch (IOException ignored) { /* Already closed. */ }
                 });
-                var uploaded = media.upload(owner, id, "링크 원본", response.headers().firstValueAsLong("Content-Length").orElse(-1),
-                        stream, ShortsStudio.KIND, request.moderationConsent());
-                return new Result(null, uploaded);
+                return media.upload(owner, id, "링크 원본", response.headers().firstValueAsLong("Content-Length").orElse(-1),
+                        stream, ShortsStudio.KIND, moderationConsent);
             }
         } catch (IOException failure) {
             throw unavailable();
@@ -111,6 +141,20 @@ class ShortsLinks {
             Thread.currentThread().interrupt();
             throw unavailable();
         }
+    }
+
+    static String validateYoutubeTemplate(String template, Set<String> allowedHosts) {
+        if (template.isEmpty()) return template;
+        String marker = "MomentVideoId";
+        try {
+            URI uri = parse(template.replace(VIDEO_ID, marker));
+            if (template.indexOf(VIDEO_ID) >= 0 && template.indexOf(VIDEO_ID) == template.lastIndexOf(VIDEO_ID)
+                    && !template.contains(marker) && uri.getRawPath().contains(marker) && uri.getRawQuery() == null
+                    && allowedHosts.contains(uri.getHost().toLowerCase(Locale.ROOT))) return template;
+        } catch (ApiError ignored) {
+            // Report a configuration error without logging the configured address.
+        }
+        throw new IllegalArgumentException("YouTube 원본 주소 템플릿에는 허용된 HTTPS 호스트와 경로의 {videoId}가 필요합니다.");
     }
 
     private static URI parse(String raw) {

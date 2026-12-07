@@ -90,9 +90,9 @@
 | --- | --- |
 | GET / POST | 프로젝트 목록 또는 생성. 생성에는 `title`, `rightsConfirmed: true`가 필요하다. |
 | GET / DELETE `/{id}` | 프로젝트·원본·클립 조회 또는 프로젝트 삭제 |
-| POST `/{id}/source?name=...` | 30초~30분 MP4·MOV·MKV·WEBM 업로드. 본문은 `application/octet-stream`, 최대 256 MiB. |
-| POST `/{id}/suggest` | `seconds` 및 선택 `count`로 30~60초 균등 구간 제안 |
-| POST `/{id}/highlights` | `{seconds,count}` → `{mode,cuts}`. 화면 차이를 이용한 `VISUAL` 또는 균등한 `EVEN` 제안. |
+| POST `/{id}/source?name=...` | 5초~30분 MP4·MOV·MKV·WEBM 업로드. 본문은 `application/octet-stream`, 최대 256 MiB. |
+| POST `/{id}/suggest` | 균등 구간 제안. `seconds`는 선택 항목이며 5~120초다. `count`를 생략하면 원본 길이에 따라 최대 5개를 제안한다. |
+| POST `/{id}/highlights` | `{seconds?,count?}` → `{mode,cuts}`. 화면 차이를 이용한 `VISUAL` 또는 균등한 `EVEN` 제안. |
 | POST `/{id}/clips` | `settings`의 `aspect`, `quality`, `fit`과 `cuts` 배열로 일괄 렌더링 요청. 각 구간의 `start`, `length`는 0.1초 단위 정수이며 빈 문자열을 포함한 `caption`이 필요하다. |
 | GET `/{id}/clips/{clip}/edit` | 해당 클립의 컷 및 설정 조회 |
 | POST `/{id}/clips/{clip}/retry` | 실패 또는 취소된 클립을 같은 설정으로 다시 요청 |
@@ -127,6 +127,8 @@
 관리자 Shorts Studio의 프로젝트 생성은 선택 필드 `workflow`에 `UPLOAD` 또는 `LINK`를 받는다. 목록은 같은 값으로 필터링할 수 있고 상세에 작업 유형을 반환한다.
 
 관리자 Shorts Studio의 `POST /admin/shorts/projects/{id}/link`는 `{url,rightsConfirmed,moderationConsent}`로 출처 링크 또는 허용된 직접 원본을 등록한다. `GET /admin/shorts/prompt-videos`는 설정 상태와 본인 작업을, `POST`는 `{prompt,aspect,consent,seconds?}`를 받아 202를 반환한다. `seconds`는 8·30·45·60 중 하나이며 기본값은 8이다. 작업에는 `seconds,totalScenes,completedScenes`가 포함되고 장면을 연결할 때 상태는 `ASSEMBLING`이다. 완료한 본인 작업은 `GET /admin/shorts/prompt-videos/{id}/download`로 내려받는다.
+
+운영자가 YouTube 원본 저장소를 연결하면 링크 응답에 출처와 원본을 함께 반환한다. 프롬프트 영상 여러 개는 `POST /admin/shorts/prompt-videos/batch`에 `{video,count}`를 보내 최대 3개를 한 트랜잭션에서 예약한다. `video`는 기존 단일 영상 요청과 같은 구조다. 완료한 본인 영상은 `GET /admin/shorts/prompt-videos/archive?clips=…&clips=…`로 최대 3개를 ZIP으로 받는다.
 
 Veo 생성 및 장면 재생성은 관리자 전용이다. 30초 저비용 생성은 `{seconds:30,mode:"LOW_COST",caption}`을 함께 보낸다. 자막은 최대 100자이며 자체 렌더러에서 사용한다. Veo 호출과 월 예산 예약은 각각 한 장면분이다.
 

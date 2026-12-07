@@ -692,9 +692,47 @@ class AuthenticationTest {
                 """, newBudget);
     }
 
+    @Test
+    void promptBatchReservesEveryResultAndDownloadsBothVideos() throws Exception {
+        String path = "/admin/shorts/prompt-videos";
+        String token = admin.access();
+        var video = Map.of("prompt", "빗방울이 떨어지는 호수", "aspect", "9:16", "seconds", 8, "consent", true);
+        var input = Map.of("video", video, "count", 2);
+        VEO_DONE.set(false);
+        VEO_VIDEO.set(movie("mp4", "8"));
+        try {
+            promptBudget(777);
+            expect(request("POST", path + "/batch", input, token, null, false), 422);
+            promptBudget(2 * 777);
+            var jobs = body(expect(request("POST", path + "/batch", input, token, null, false), 202));
+            assertThat(jobs.size()).isEqualTo(2);
+            String first = jobs.get(0).path("id").asText();
+            String second = jobs.get(1).path("id").asText();
+            assertThat(first).isNotEqualTo(second);
+            expect(request("POST", path + "/batch", input, token, null, false), 409);
+            VEO_DONE.set(true);
+            assertThat(awaitPromptVideo(path, first, token).path("status").asText()).isEqualTo("COMPLETED");
+            assertThat(awaitPromptVideo(path, second, token).path("status").asText()).isEqualTo("COMPLETED");
+            var archive = HttpRequest.newBuilder(uri(path + "/archive?clips=" + first + "&clips=" + second))
+                    .header("Authorization", "Bearer " + token).GET().build();
+            var response = http.send(archive, HttpResponse.BodyHandlers.ofByteArray());
+            assertThat(response.statusCode()).isEqualTo(200);
+            try (var zip = new java.util.zip.ZipInputStream(new java.io.ByteArrayInputStream(response.body()))) {
+                assertThat(zip.getNextEntry().getName()).isEqualTo("short-" + first + ".mp4");
+                assertThat(zip.readAllBytes()).isNotEmpty();
+                assertThat(zip.getNextEntry().getName()).isEqualTo("short-" + second + ".mp4");
+                assertThat(zip.readAllBytes()).isNotEmpty();
+                assertThat(zip.getNextEntry()).isNull();
+            }
+        } finally {
+            VEO_DONE.set(true);
+            clearPromptBudget();
+        }
+    }
+
     private void clearPromptBudget() {
         jdbc.update("update tb_service_settings set monthly_ai_budget_krw=0");
-        jdbc.update("delete from tb_ai_edit_reservation where reserved_krw in (777,3108)");
+        jdbc.update("delete from tb_ai_edit_reservation where reserved_krw in (777,1554,3108)");
     }
 
     private JsonNode awaitPromptVideo(String path, String id, String token) throws Exception {
@@ -795,6 +833,11 @@ class AuthenticationTest {
         assertThat(cuts.get(0).path("start").asInt()).isZero();
         assertThat(cuts.get(1).path("start").asInt()).isEqualTo(480);
         assertThat(cuts.get(1).path("length").asInt()).isEqualTo(300);
+        var automatic = body(expect(request("POST", path + "/highlights", Map.of(), token, null, false), 200)).path("cuts");
+        assertThat(automatic.size()).isEqualTo(5);
+        for (var cut : automatic) {
+            assertThat(cut.path("length").asInt()).isBetween(50, 299);
+        }
     }
 
     private static byte[] movie(String format) throws Exception { return movie(format, "2"); }

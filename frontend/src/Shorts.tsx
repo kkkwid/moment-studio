@@ -17,6 +17,9 @@ const workflows = {
   LINK: { route: studio + '/links', label: '영상 링크 하이라이트' },
 } as const
 const maxClips = 20
+const minClipSeconds = 5
+const maxClipSeconds = 120
+const automaticHighlights = { seconds: null, count: null, visual: true }
 const statusText = { QUEUED: '대기 중', RENDERING: '생성 중', COMPLETED: '생성 완료', FAILED: '생성 실패', CANCELLED: '취소됨' }
 const aspectText = { PORTRAIT: '세로 9:16', SOCIAL: '세로 4:5', SQUARE: '정사각형 1:1', LANDSCAPE: '가로 16:9' }
 const cutSeconds = (value: number) => value / 10
@@ -38,7 +41,6 @@ type Detail = LinkSource & { project: Project; clips: Clip[]; workflow: Workflow
 const defaultSettings: Settings = { aspect: 'PORTRAIT', quality: 'FHD', fit: 'CROP' }
 const isActive = (clip: Clip) => clip.status === 'QUEUED' || clip.status === 'RENDERING'
 const available = (clip: Clip) => clip.status === 'COMPLETED' && !!clip.expiresAt && Date.parse(clip.expiresAt) > Date.now()
-const initialCut: DraftCut = { start: '0', length: '30', caption: '' }
 
 export function ShortsLayout() {
   return <main className="workspace-main">
@@ -85,7 +87,7 @@ export function ShortsProjects({ accountId, workflow }: { accountId: string; wor
 
   return <section>
     <div className="page-heading"><h2>{workflows[workflow].label}</h2></div>
-    {workflow === 'LINK' && <p className="intro">허용된 영상 파일 주소에서 원본을 가져옵니다. YouTube·네이버 TV의 일반 페이지는 출처로 저장할 수 있습니다.</p>}
+    {workflow === 'LINK' && <p className="intro">연결된 원본이 있는 YouTube 링크나 허용된 영상 파일 주소에서 하이라이트를 만들 수 있습니다.</p>}
     <form className="panel project-section shorts-form" onSubmit={submit}>
       <Field label="숏폼 프로젝트 이름" name="title" maxLength={100} required />
       <label className="shorts-check"><input type="checkbox" name="rights" required />
@@ -134,10 +136,10 @@ function ShortsProject({ accountId, id, routeWorkflow }: { accountId: string; id
         onUploadProgress: ({ progress }) => setProgress(Math.round((progress ?? 0) * 100)),
       })
     },
-    onSuccess: refresh,
+    onSuccess: suggestImportedSource,
   })
   const suggest = useMutation({
-    mutationFn: async ({ seconds, count, visual }: { seconds: number; count: number | null; visual: boolean }) => {
+    mutationFn: async ({ seconds, count, visual }: { seconds: number | null; count: number | null; visual: boolean }) => {
       const request = { seconds, count }
       if (visual) return (await api.post<{ cuts: Cut[]; mode: 'EVEN' | 'VISUAL' }>(path + '/highlights', request)).data
       return { cuts: (await api.post<Cut[]>(path + '/suggest', request)).data, mode: null }
@@ -148,11 +150,12 @@ function ShortsProject({ accountId, id, routeWorkflow }: { accountId: string; id
     mutationFn: async (form: FormData) => (await api.post<LinkSource>(path + '/link', {
       url: form.get('url'), rightsConfirmed: form.has('linkRights'), moderationConsent: moderation.consent,
     }, { timeout: 180_000 })).data,
-    onSuccess: async (result) => {
-      await refresh()
-      if (result.source) suggest.mutate({ seconds: 30, count: 1, visual: true })
-    },
+    onSuccess: async (result) => result.source ? suggestImportedSource() : refresh(),
   })
+  async function suggestImportedSource() {
+    await refresh()
+    suggest.mutate(automaticHighlights)
+  }
   const render = useMutation({
     mutationFn: async (input: Cut[]) => api.post(path + '/clips', { settings, cuts: input }),
     onSuccess: async () => {
@@ -226,12 +229,13 @@ function ShortsProject({ accountId, id, routeWorkflow }: { accountId: string; id
             {source ? <div>
               <strong>{source.label}</strong>
               <p className="intro">{(source.durationMs / 1000).toFixed(1)}초 · {bytesText(source.bytes)} · {dateText(source.expiresAt)}까지 보관</p>
+              {detail.data.reference && <a className="back-link" href={detail.data.reference.url} target="_blank" rel="noreferrer">출처 영상 열기</a>}
             </div> : workflow === 'UPLOAD' ? <form className="shorts-form" onSubmit={(event) => {
               event.preventDefault()
               const file = new FormData(event.currentTarget).get('source')
               if (moderation.canUpload && file instanceof File && file.size) upload.mutate(file)
             }}>
-              <p className="intro">MP4, MOV, MKV, WEBM · 최대 256 MiB · 30초~30분</p>
+              <p className="intro">MP4, MOV, MKV, WEBM · 최대 256 MiB · 5초~30분</p>
               <Field label="원본 동영상 선택" name="source" type="file" accept=".mp4,.mov,.mkv,.webm" required disabled={busy} />
               <MediaModerationConsent moderation={moderation} busy={upload.isPending} />
               <button className="button primary" disabled={busy || !moderation.canUpload}>원본 업로드</button>
@@ -241,8 +245,7 @@ function ShortsProject({ accountId, id, routeWorkflow }: { accountId: string; id
               event.preventDefault()
               link.mutate(new FormData(event.currentTarget))
             }}>
-              <p className="intro">허용된 제공처의 직접 영상 URL을 입력하면 원본을 가져와 30초 하이라이트를 제안합니다.</p>
-              <p className="intro">YouTube·네이버 TV 페이지 링크는 출처로 저장됩니다. 편집하려면 다운로드가 허용된 직접 영상 주소를 입력하세요.</p>
+              <p className="intro">YouTube 링크에 연결된 원본이나 직접 영상 파일 주소에서 하이라이트를 제안합니다. 네이버 TV 링크는 출처로 저장됩니다.</p>
               <Field label="영상 링크" name="url" type="url" maxLength={4000} required disabled={busy} />
               <label className="shorts-check"><input type="checkbox" name="linkRights" required disabled={busy} />
                 이 영상을 사용하고 편집할 권리가 있습니다.
@@ -255,7 +258,9 @@ function ShortsProject({ accountId, id, routeWorkflow }: { accountId: string; id
               {detail.data.reference && <p className="intro" role="status">
                 <a href={detail.data.reference.url} target="_blank" rel="noreferrer">
                   {detail.data.reference.platform === 'YOUTUBE' ? 'YouTube 출처 영상' : '네이버 TV 출처 영상'}
-                </a> 등록 완료 · 직접 영상 주소 대기 중
+                </a> 등록 완료 · {detail.data.reference.platform === 'YOUTUBE'
+                  ? '편집하려면 서버에 YouTube 원본 저장소를 연결하거나 직접 영상 주소를 입력하세요.'
+                  : '직접 영상 주소 대기 중'}
               </p>}
             </form>}
           </section>
@@ -264,10 +269,11 @@ function ShortsProject({ accountId, id, routeWorkflow }: { accountId: string; id
             <form className="shorts-form" onSubmit={(event) => {
               event.preventDefault()
               const form = new FormData(event.currentTarget, (event.nativeEvent as SubmitEvent).submitter)
-              suggest.mutate({ seconds: Number(form.get('seconds')), count: Number(form.get('count')) || null, visual: form.has('visual') })
+              suggest.mutate({ seconds: Number(form.get('seconds')) || null, count: Number(form.get('count')) || null, visual: form.has('visual') })
             }}>
               <div className="editor-fields">
-                <Field label="제안 클립 길이 (초)" name="seconds" type="number" min={30} max={60} defaultValue={30} required />
+                <Field label="제안 클립 길이 (초)" name="seconds" type="number" min={minClipSeconds}
+                  max={Math.min(maxClipSeconds, Math.floor(cutSeconds(duration)))} placeholder="자동" />
                 <Field label="제안 클립 개수" name="count" type="number" min={1} max={maxClips} placeholder="자동 (최대 5개)" />
               </div>
               <div className="video-actions">
@@ -300,7 +306,7 @@ function ShortsProject({ accountId, id, routeWorkflow }: { accountId: string; id
                   <Field label="시작 (초)" type="number" min={0} max={cutSeconds(duration - Math.round(Number(cut.length) * 10))}
                     step={0.1} required value={cut.start}
                     onChange={(event) => updateCut(i, { start: event.target.value })} />
-                  <Field label="길이 (초)" type="number" min={30} max={Math.min(60, cutSeconds(duration - Math.round(Number(cut.start) * 10)))}
+                  <Field label="길이 (초)" type="number" min={minClipSeconds} max={Math.min(maxClipSeconds, cutSeconds(duration - Math.round(Number(cut.start) * 10)))}
                     step={0.1} required value={cut.length}
                     onChange={(event) => updateCut(i, { length: event.target.value })} />
                 </div>
@@ -311,7 +317,7 @@ function ShortsProject({ accountId, id, routeWorkflow }: { accountId: string; id
               </fieldset>)}
               <div className="video-actions">
                 <button className="button outline" type="button" disabled={busy || active || cuts.length >= maxClips}
-                  onClick={() => setCuts((previous) => [...previous, initialCut])}>구간 추가</button>
+                  onClick={() => setCuts((previous) => [...previous, { start: '0', length: String(Math.min(15, cutSeconds(duration))), caption: '' }])}>구간 추가</button>
                 <button className="button primary" disabled={busy || active || !cuts.length}>클립 생성</button>
               </div>
             </form>
