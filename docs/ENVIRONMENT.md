@@ -56,3 +56,16 @@ Docker 이미지는 `libheif-examples`, HEVC 디코더 플러그인 및 `fonts-n
 `.env.local` 또는 운영 환경 파일에 `MEDIA_MODERATION_ENABLED=true`와 백엔드 전용 `OPENAI_MODERATION_API_KEY`를 설정한 뒤 Compose를 다시 실행한다. 개발 환경의 기본값은 `false`다. 키가 비어 있거나 검사 서비스에 연결할 수 없으면 활성화된 환경에서는 일반 프로젝트와 Shorts Studio의 새 원본 업로드가 중단된다.
 
 동의를 받은 파일명과 축소 이미지(사진 1장, 동영상 최대 5장)를 OpenAI의 `omni-moderation-latest`로 검사한다. 성적 콘텐츠, 미성년자 성적 콘텐츠, 불법 행위 관련 또는 잔혹한 폭력으로 판정되면 원본을 등록하지 않는다. 화면 표본은 영상의 일부만 확인하며, 음성·자막 트랙·기존 파일은 검사 대상에서 빠진다. 판정 범위는 공급자가 각 입력 형태에 지원하는 분류를 따른다. [Moderation 안내](https://platform.openai.com/docs/guides/moderation)
+
+
+## Shorts Studio 영상 링크 및 프롬프트
+
+- YouTube와 네이버 TV 영상 링크는 출처로 등록한다. 이 페이지에서 영상 파일을 추출하는 대신 편집 권한이 있는 원본을 파일로 올리거나 다운로드가 허용된 직접 URL을 사용한다.
+- 직접 영상 링크 가져오기를 사용하려면 관리하는 신뢰된 공개 HTTPS 원본 호스트를 `SHORTS_IMPORT_HOSTS`에 쉼표로 구분해 입력한다. 와일드카드·리디렉션·사설 주소는 지원하지 않는다. 일반 Shorts 업로드와 같은 길이·용량·콘텐츠 검사 정책을 적용한다.
+- 관리자 프롬프트 영상 생성에 `GEMINI_VIDEO_API_KEY`, `PROMPT_VIDEO_ENCRYPTION_KEY`, 양수의 `PROMPT_VIDEO_RESERVE_KRW`가 필요하다. 관리자 서비스 설정의 월 AI 예산을 사용하고, 사용 가능한 Google Veo 모델은 `GEMINI_VIDEO_MODEL`로 바꿀 수 있다. 기본 생성은 약 8초 MP4 한 개다. 예약액은 Google 청구액과 별도로 서비스에서 차감한다.
+
+## DB 텍스트 암호화
+
+`public.moment_encrypt_text(평문, 키)`는 `bytea` 암호문을 반환하고 `public.moment_decrypt_text(암호문, 키)`는 같은 키로 복호화한다. 함수는 PostgreSQL `pgcrypto`의 AES-256 OpenPGP 대칭 암호화를 사용한다. 실행 권한은 기본적으로 마이그레이션을 적용한 DB 역할에만 있다. 별도 역할에는 업무상 필요한 함수 실행 권한만 부여한다.
+
+서버에서 `openssl rand -hex 32` 등으로 키를 생성해 안전한 환경 변수 또는 비밀 저장소에 보관한다. SQL에는 실제 키를 직접 적지 말고 바인딩 파라미터로 전달한다. 프롬프트는 키가 설정된 경우에만 접수해 DB에 암호문으로 저장하며, 공급자 요청이 접수되거나 작업이 실패한 뒤에는 암호문을 제거한다. 진행 중 요청이 있다면 키를 교체하기 전에 작업을 마친다. 함수는 기존 테이블이나 원본 영상 파일을 일괄 암호화하지 않는다.

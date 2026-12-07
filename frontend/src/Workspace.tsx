@@ -12,6 +12,7 @@ import { ShortsProjects, ShortsRoute } from './Shorts'
 import { WithdrawPage } from './WithdrawPage'
 import { AuditPage, ServiceNotice, ServiceSettingsPage, VideoOverview } from './AdminOperations'
 import { AdminJobs } from './AdminJobs'
+import { MediaReviewPage } from './MediaReviewPage'
 import { MembersPage } from './MembersPage'
 import { Brand, dateText, Notice, StatusPill, ThemeButton } from './ui'
 
@@ -81,6 +82,7 @@ export function Workspace({ account }: { account: Account }) {
         <Route path="/admin/quotas/:id" element={<AdminVideoPolicy accountId={account.id} />} />
         <Route path="/admin/service-settings" element={<ServiceSettingsPage accountId={account.id} />} />
         <Route path="/admin/audit" element={<AuditPage accountId={account.id} />} />
+        <Route path="/admin/media-reviews" element={<MediaReviewPage accountId={account.id} />} />
         <Route path="/admin/video-jobs" element={<AdminJobs accountId={account.id} />} />
         <Route path="/admin/shorts" element={<ShortsProjects accountId={account.id} />} />
         <Route path="/admin/shorts/:id" element={<ShortsRoute accountId={account.id} />} />
@@ -104,6 +106,7 @@ function AdminDashboard({ accountId }: { accountId: string }) {
     <div className="page-heading"><div><p className="eyebrow">MANAGEMENT</p><h1>관리자 대시보드</h1></div>
       <div className="video-actions">
         <Link className="button outline" to="/admin/service-settings">서비스 설정</Link>
+        <Link className="button outline" to="/admin/media-reviews">콘텐츠 재검토</Link>
         <Link className="button outline" to="/admin/audit">감사 기록</Link>
         <Link className="button outline" to="/admin/video-jobs">영상 작업 관리</Link>
         <Link className="button outline" to="/admin/shorts">Shorts Studio</Link>

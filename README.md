@@ -32,6 +32,14 @@ macOS 또는 Linux에서는 Git과 OpenSSL, Docker Desktop 또는 Docker Engine 
 
 ## 처음 실행과 접속 문제
 
+### IntelliJ에서 버튼으로 시작하기
+
+최초 한 번 Git Bash에서 `bash ./scripts/init-local.sh`를 실행합니다. Docker Desktop을 켠 뒤 IntelliJ 상단 실행 설정에서 **Moment Studio (Windows)**를 선택해 ▶를 누릅니다. Git이 다른 위치에 설치돼 있으면 **Run → Edit Configurations**의 인터프리터 경로를 실제 Git Bash 경로로 바꿉니다. 실행 설정이 표시되지 않으면 IntelliJ의 Shell Script 플러그인이 활성화되어 있는지 확인합니다. 서버가 준비되면 `http://localhost:3000`에서 접속합니다.
+
+Services의 Docker 연결에서 `client version 1.24 is too old`가 나오면 IntelliJ와 Docker 플러그인을 최신 버전으로 업데이트한 뒤 연결을 다시 시도합니다. 위 실행 설정은 Docker CLI를 사용합니다. 아래 Git Bash와 기존 PowerShell 터널 실행도 사용할 수 있습니다.
+
+### Git Bash에서 직접 시작하기
+
 Docker Desktop이 실행 중인지 확인하고, **저장소 루트**에서 Git Bash를 엽니다. `README.md`와 `docker-compose.yml`이 있는 폴더입니다.
 
 ```bash

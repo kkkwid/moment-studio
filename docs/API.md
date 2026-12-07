@@ -92,6 +92,7 @@
 | GET / DELETE `/{id}` | 프로젝트·원본·클립 조회 또는 프로젝트 삭제 |
 | POST `/{id}/source?name=...` | 30초~30분 MP4·MOV·MKV·WEBM 업로드. 본문은 `application/octet-stream`, 최대 256 MiB. |
 | POST `/{id}/suggest` | `seconds` 및 선택 `count`로 30~60초 균등 구간 제안 |
+| POST `/{id}/highlights` | `{seconds,count}` → `{mode,cuts}`. 화면 차이를 이용한 `VISUAL` 또는 균등한 `EVEN` 제안. |
 | POST `/{id}/clips` | `settings`의 `aspect`, `quality`, `fit`과 `cuts` 배열로 일괄 렌더링 요청. 각 구간의 `start`, `length`는 0.1초 단위 정수이며 빈 문자열을 포함한 `caption`이 필요하다. |
 | GET `/{id}/clips/{clip}/edit` | 해당 클립의 컷 및 설정 조회 |
 | POST `/{id}/clips/{clip}/retry` | 실패 또는 취소된 클립을 같은 설정으로 다시 요청 |
@@ -120,3 +121,7 @@
 `POST /api/v1/projects/{id}/edit-plan/suggest-template`에 `style`(TRAVEL, HIGHLIGHTS 또는 MONO), `selection`(INCLUDE_ALL 또는 CURATED), `aspect`, `quality`를 보낸다. 응답은 편집 제안 검증 API와 같은 DTO를 사용한다. 현재 계정의 길이 한도와 원본 재생 범위를 적용하며 저장 및 렌더링은 기존 편집 API를 사용한다.
 
 `POST /api/v1/projects/{id}/edit-plan/suggest-ai`는 위 요청에 `instruction`(최대 500자) 및 `consent: true`를 추가한다. 응답은 `origin`, `reason`, `suggestion`을 포함한다. 응답의 `origin`은 OPENAI 또는 TEMPLATE이다.
+
+`GET /admin/media-reviews?page=0`은 관리자에게 차단 기록을 반환한다. `POST /admin/media-reviews/{id}/decision`은 `{approve,reason}`으로 재검토를 마친다. 재등록 승인은 회원·프로젝트·파일 해시가 일치하는 요청에 7일 내 한 번 적용되며, 차단 원본은 보관하지 않는다.
+
+관리자 Shorts Studio의 `POST /admin/shorts/projects/{id}/link`는 `{url,rightsConfirmed,moderationConsent}`로 출처 링크 또는 허용된 직접 원본을 등록한다. `GET /admin/shorts/prompt-videos`는 설정 상태와 본인 작업을, `POST`는 `{prompt,aspect,consent}`를 받아 202를 반환한다. 완료한 본인 작업은 `GET /admin/shorts/prompt-videos/{id}/download`로 내려받는다.

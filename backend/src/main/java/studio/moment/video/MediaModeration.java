@@ -18,6 +18,13 @@ import studio.moment.common.ApiError;
 @Service
 class MediaModeration {
     record Policy(boolean enabled) {}
+    static class Blocked extends ApiError {
+        final String category;
+        Blocked(String category) {
+            super(422, "MEDIA_CONTENT_BLOCKED", "콘텐츠 검사에서 차단되어 원본을 등록할 수 없습니다.");
+            this.category = category;
+        }
+    }
     private static final List<String> BLOCKED = List.of("sexual", "sexual/minors", "illicit",
             "illicit/violent", "violence/graphic");
     private static final int RESPONSE_LIMIT = 65_536;
@@ -68,8 +75,8 @@ class MediaModeration {
             if (!results.isArray() || results.size() != 1) throw unavailable();
             var categories = results.get(0).path("categories");
             if (BLOCKED.stream().anyMatch(category -> !categories.path(category).isBoolean())) throw unavailable();
-            if (BLOCKED.stream().anyMatch(category -> categories.path(category).booleanValue())) {
-                throw new ApiError(422, "MEDIA_CONTENT_BLOCKED", "콘텐츠 검사에서 차단되어 원본을 등록할 수 없습니다.");
+            for (String category : BLOCKED) {
+                if (categories.path(category).booleanValue()) throw new Blocked(category);
             }
         } catch (IOException failure) {
             throw unavailable();

@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { PromptVideos } from './PromptVideos'
 import { MediaModerationConsent, useMediaModeration } from './MediaModeration'
 import type { FormEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -27,7 +28,7 @@ type Clip = {
 type Settings = {
   aspect: keyof typeof aspectText; quality: 'HD' | 'FHD'; fit: 'CROP' | 'FIT' | 'BLUR'
 }
-type Detail = { project: Project; source: Source | null; clips: Clip[] }
+type Detail = { project: Project; source: Source | null; clips: Clip[]; reference: { platform: string; url: string } | null }
 const defaultSettings: Settings = { aspect: 'PORTRAIT', quality: 'HD', fit: 'CROP' }
 const isActive = (clip: Clip) => clip.status === 'QUEUED' || clip.status === 'RENDERING'
 const available = (clip: Clip) => clip.status === 'COMPLETED' && !!clip.expiresAt && Date.parse(clip.expiresAt) > Date.now()
@@ -59,6 +60,7 @@ export function ShortsProjects({ accountId }: { accountId: string }) {
   return <main className="workspace-main">
     <Link className="back-link" to="/admin"><ArrowLeft size={16} /> 관리자</Link>
     <div className="page-heading"><h1>Shorts Studio</h1></div>
+    <PromptVideos accountId={accountId} />
     <form className="panel project-section shorts-form" onSubmit={submit}>
       <Field label="숏폼 프로젝트 이름" name="title" maxLength={100} required />
       <label className="shorts-check"><input type="checkbox" name="rights" required />
@@ -109,11 +111,19 @@ function ShortsProject({ accountId, id }: { accountId: string; id: string }) {
     },
     onSuccess: refresh,
   })
+  const link = useMutation({
+    mutationFn: async (form: FormData) => api.post(path + '/link', {
+      url: form.get('url'), rightsConfirmed: form.has('linkRights'), moderationConsent: moderation.consent,
+    }, { timeout: 180_000 }),
+    onSuccess: refresh,
+  })
   const suggest = useMutation({
-    mutationFn: async (form: FormData) => (await api.post<Cut[]>(path + '/suggest', {
-      seconds: Number(form.get('seconds')), count: Number(form.get('count')) || null,
-    })).data,
-    onSuccess: (value) => setCuts(value.map(toDraft)),
+    mutationFn: async ({ form, visual }: { form: FormData; visual: boolean }) => {
+      const request = { seconds: Number(form.get('seconds')), count: Number(form.get('count')) || null }
+      if (visual) return (await api.post<{ cuts: Cut[]; mode: 'EVEN' | 'VISUAL' }>(path + '/highlights', request)).data
+      return { cuts: (await api.post<Cut[]>(path + '/suggest', request)).data, mode: null }
+    },
+    onSuccess: (value) => setCuts(value.cuts.map(toDraft)),
   })
   const render = useMutation({
     mutationFn: async (input: Cut[]) => api.post(path + '/clips', { settings, cuts: input }),
@@ -151,7 +161,7 @@ function ShortsProject({ accountId, id }: { accountId: string; id: string }) {
   const source = detail.data?.source
   const clips = detail.data?.clips ?? []
   const active = clips.some(isActive)
-  const busy = upload.isPending || suggest.isPending || render.isPending || edit.isPending || retry.isPending || remove.isPending
+  const busy = upload.isPending || link.isPending || suggest.isPending || render.isPending || edit.isPending || retry.isPending || remove.isPending
   const ready = clips.filter(available)
   const archiveSelection = selected.filter((id) => ready.some((clip) => clip.id === id))
   const duration = source ? Math.floor(source.durationMs / 100) : 0
@@ -195,20 +205,45 @@ function ShortsProject({ accountId, id }: { accountId: string; id: string }) {
               {upload.isPending && <progress aria-label="원본 업로드 진행률" value={progress} max={100} />}
             </form>}
             <Notice>{upload.error && errorMessage(upload.error)}</Notice>
+            <h3>영상 링크</h3>
+            {detail.data?.reference && <p className="intro">
+              <a href={detail.data.reference.url} target="_blank" rel="noreferrer">
+                {detail.data.reference.platform === 'YOUTUBE' ? 'YouTube 출처 영상' : '네이버 TV 출처 영상'}
+              </a>
+            </p>}
+            <p className="intro">등록된 제공처의 직접 영상 URL은 원본으로 가져옵니다. YouTube와 네이버 TV는 출처를 등록한 뒤 권한 있는 원본을 업로드하세요.</p>
+            <form className="shorts-form" onSubmit={(event) => {
+              event.preventDefault()
+              link.mutate(new FormData(event.currentTarget))
+            }}>
+              <Field label="영상 링크" name="url" type="url" maxLength={4000} required disabled={busy} />
+              <label className="shorts-check"><input type="checkbox" name="linkRights" required disabled={busy} />
+                이 영상을 사용하고 편집할 권리가 있습니다.
+              </label>
+              <button className="button outline" disabled={busy}>영상 링크 등록</button>
+            </form>
+            <Notice>{link.error && errorMessage(link.error)}</Notice>
           </section>
           {source && <section className="panel project-section shorts-form" id="shorts-editor" tabIndex={-1}>
             <h2>클립 편집</h2>
             <form className="shorts-form" onSubmit={(event) => {
               event.preventDefault()
-              suggest.mutate(new FormData(event.currentTarget))
+              const form = new FormData(event.currentTarget, (event.nativeEvent as SubmitEvent).submitter)
+              suggest.mutate({ form, visual: form.has('visual') })
             }}>
               <div className="editor-fields">
                 <Field label="제안 클립 길이 (초)" name="seconds" type="number" min={30} max={60} defaultValue={30} required />
                 <Field label="제안 클립 개수" name="count" type="number" min={1} max={maxClips} placeholder="자동 (최대 5개)" />
               </div>
-              <button className="button outline" disabled={busy || active}>균등 구간 제안</button>
+              <div className="video-actions">
+                <button className="button primary" name="visual" value="true" disabled={busy || active}>화면 기반 하이라이트</button>
+                <button className="button outline" disabled={busy || active}>균등 구간 제안</button>
+              </div>
             </form>
             <Notice>{suggest.error && errorMessage(suggest.error)}</Notice>
+            {suggest.data?.mode && <p className="intro" role="status">{suggest.data.mode === 'VISUAL'
+              ? `화면이 다른 구간 ${suggest.data.cuts.length}개를 추천했습니다.`
+              : '구분되는 화면을 찾지 못해 균등한 구간을 제안했습니다.'}</p>}
             <form className="shorts-form" onSubmit={submitCuts}>
               <div className="editor-fields">
                 <label className="field"><span>화면 비율</span><select value={settings.aspect}

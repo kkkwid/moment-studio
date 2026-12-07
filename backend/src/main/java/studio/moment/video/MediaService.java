@@ -37,10 +37,11 @@ class MediaService {
     private final TransactionTemplate transactions;
     private final AccountRepository accounts;
     private final MediaModeration moderation;
+    private final MediaReviews reviews;
 
     MediaService(JdbcTemplate jdbc, ProjectService projects, QuotaService quota, ResourceGuard guard,
                  VideoStorage storage, TransactionTemplate transactions, AccountRepository accounts, ServiceSettings service,
-                 MediaModeration moderation) {
+                 MediaModeration moderation, MediaReviews reviews) {
         this.jdbc = jdbc;
         this.service = service;
         this.projects = projects;
@@ -50,6 +51,7 @@ class MediaService {
         this.transactions = transactions;
         this.accounts = accounts;
         this.moderation = moderation;
+        this.reviews = reviews;
     }
 
     Page list(UUID owner, UUID project, int page) {
@@ -78,8 +80,20 @@ class MediaService {
         try {
             var staged = storage.stage(input, maxBytes);
             try {
-                moderation.check(label, staged);
-                return transactions.execute(status -> admit(owner, project, label, staged, kind));
+                boolean reviewed = moderation.policy().enabled() && reviews.approved(owner, project, staged.digest());
+                if (!reviewed) {
+                    try {
+                        moderation.check(label, staged);
+                    } catch (MediaModeration.Blocked blocked) {
+                        UUID review = reviews.record(owner, project, staged.digest(), blocked.category);
+                        throw new ApiError(422, blocked.body().get("code"), blocked.getMessage() + " 재검토 번호 " + review);
+                    }
+                }
+                return transactions.execute(status -> {
+                    var admitted = admit(owner, project, label, staged, kind);
+                    if (reviewed) reviews.consume(owner, project, staged.digest());
+                    return admitted;
+                });
             } finally {
                 storage.discard(staged.path());
             }
