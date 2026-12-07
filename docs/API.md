@@ -121,3 +121,5 @@
 `POST /api/v1/projects/{id}/edit-plan/suggest-template`에 `style`(TRAVEL, HIGHLIGHTS 또는 MONO), `selection`(INCLUDE_ALL 또는 CURATED), `aspect`, `quality`를 보낸다. 응답은 편집 제안 검증 API와 같은 DTO를 사용한다. 현재 계정의 길이 한도와 원본 재생 범위를 적용하며 저장 및 렌더링은 기존 편집 API를 사용한다.
 
 `POST /api/v1/projects/{id}/edit-plan/suggest-ai`는 위 요청에 `instruction`(최대 500자) 및 `consent: true`를 추가한다. 응답은 `origin`, `reason`, `suggestion`을 포함한다. 응답의 `origin`은 OPENAI 또는 TEMPLATE이다.
+
+`GET /admin/media-reviews?page=0`은 관리자에게 차단 기록을 반환한다. `POST /admin/media-reviews/{id}/decision`은 `{approve,reason}`으로 재검토를 마친다. 재등록 승인은 회원·프로젝트·파일 해시가 일치하는 요청에 7일 내 한 번 적용되며, 차단 원본은 보관하지 않는다.

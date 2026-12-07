@@ -455,6 +455,34 @@ class AuthenticationTest {
     }
 
     @Test
+    void mediaReviewRequiresAdminAndAllowsOneIdenticalUpload() throws Exception {
+        String memberLogin = newLogin();
+        approved(memberLogin);
+        String member = signIn(memberLogin, USER_PASSWORD).access();
+        String path = project(member, "재검토 테스트") + "/media";
+        byte[] content = photo(0xff890016);
+        var blocked = body(expect(http.send(upload(path, content, member, "review-block.png", true),
+                HttpResponse.BodyHandlers.ofString()), 422));
+        assertThat(blocked.path("message").asText()).contains("재검토 번호");
+        var cases = body(expect(request("GET", "/admin/media-reviews", null, admin.access(), null, false), 200));
+        String id = cases.path("items").get(0).path("id").asText();
+        assertThat(blocked.path("message").asText()).endsWith(id);
+        String action = "/admin/media-reviews/" + id + "/decision";
+        var approval = Map.of("approve", true, "reason", "원본을 확인해 오탐으로 판단했습니다.");
+        expect(request("POST", action, approval, member, null, false), 403);
+        expect(request("POST", action, approval, admin.access(), null, false), 200);
+        expect(request("POST", action, approval, admin.access(), null, false), 409);
+        expect(http.send(upload(path, photo(0xff122036), member, "review-block.png", true),
+                HttpResponse.BodyHandlers.ofString()), 422);
+        expect(http.send(upload(path, content, member, "review-block.png", false),
+                HttpResponse.BodyHandlers.ofString()), 422);
+        expect(http.send(upload(path, content, member, "review-block.png", true),
+                HttpResponse.BodyHandlers.ofString()), 201);
+        expect(http.send(upload(path, content, member, "review-block.png", true),
+                HttpResponse.BodyHandlers.ofString()), 422);
+    }
+
+    @Test
     void shortsHighlightsChooseNonoverlappingWindowsFromDistinctScenes() throws Exception {
         String root = "/admin/shorts/projects";
         String token = admin.access();
