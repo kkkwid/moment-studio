@@ -698,7 +698,7 @@ class AuthenticationTest {
         String token = admin.access();
         var video = Map.of("prompt", "빗방울이 떨어지는 호수", "aspect", "9:16", "seconds", 8, "consent", true);
         var input = Map.of("video", video, "count", 2);
-        VEO_DONE.set(true);
+        VEO_DONE.set(false);
         VEO_VIDEO.set(movie("mp4", "8"));
         try {
             promptBudget(777);
@@ -709,6 +709,8 @@ class AuthenticationTest {
             String first = jobs.get(0).path("id").asText();
             String second = jobs.get(1).path("id").asText();
             assertThat(first).isNotEqualTo(second);
+            expect(request("POST", path + "/batch", input, token, null, false), 409);
+            VEO_DONE.set(true);
             assertThat(awaitPromptVideo(path, first, token).path("status").asText()).isEqualTo("COMPLETED");
             assertThat(awaitPromptVideo(path, second, token).path("status").asText()).isEqualTo("COMPLETED");
             var archive = HttpRequest.newBuilder(uri(path + "/archive?clips=" + first + "&clips=" + second))
@@ -723,6 +725,7 @@ class AuthenticationTest {
                 assertThat(zip.getNextEntry()).isNull();
             }
         } finally {
+            VEO_DONE.set(true);
             clearPromptBudget();
         }
     }
