@@ -48,6 +48,8 @@ class AuthenticationTest {
     private static final java.util.concurrent.atomic.AtomicReference<String> VEO_REQUEST = new java.util.concurrent.atomic.AtomicReference<>();
     private static final java.util.concurrent.atomic.AtomicBoolean VEO_DONE = new java.util.concurrent.atomic.AtomicBoolean();
     private static final java.util.concurrent.atomic.AtomicReference<byte[]> VEO_VIDEO = new java.util.concurrent.atomic.AtomicReference<>();
+    private static final java.util.concurrent.CopyOnWriteArrayList<String> VEO_SUBMISSIONS = new java.util.concurrent.CopyOnWriteArrayList<>();
+    private static final java.util.concurrent.atomic.AtomicInteger VEO_FAILURE_AT = new java.util.concurrent.atomic.AtomicInteger();
     private static com.sun.net.httpserver.HttpServer aiServer;
 
     @DynamicPropertySource
@@ -85,7 +87,13 @@ class AuthenticationTest {
         aiServer.createContext("/v1beta/models/", exchange -> {
             try (exchange) {
                 if (exchange.getRequestMethod().equals("POST")) {
-                    VEO_REQUEST.set(new String(exchange.getRequestBody().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8));
+                    var submitted = new String(exchange.getRequestBody().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+                    VEO_REQUEST.set(submitted);
+                    VEO_SUBMISSIONS.add(submitted);
+                    if (VEO_SUBMISSIONS.size() == VEO_FAILURE_AT.get()) {
+                        exchange.sendResponseHeaders(503, -1);
+                        return;
+                    }
                     byte[] result = "{\"name\":\"models/veo-3.1-fast-generate-preview/operations/test-op\"}".getBytes();
                     exchange.sendResponseHeaders(200, result.length);
                     exchange.getResponseBody().write(result);
@@ -511,6 +519,7 @@ class AuthenticationTest {
         expect(request("POST", path, Map.of("prompt", "파도", "aspect", "9:16", "consent", false), token, null, false), 400);
         expect(request("POST", path, input, token, null, false), 422);
 
+        VEO_DONE.set(false);
         VEO_VIDEO.set(movie("mp4", "8"));
         jdbc.update("""
                 update tb_service_settings set monthly_ai_budget_krw =
@@ -540,6 +549,100 @@ class AuthenticationTest {
             jdbc.update("update tb_service_settings set monthly_ai_budget_krw=0");
             jdbc.update("delete from tb_ai_edit_reservation where reserved_krw=777");
         }
+    }
+
+    @Test
+    void multiScenePromptReservesAllScenesAndJoinsThemInOrder() throws Exception {
+        String path = "/admin/shorts/prompt-videos";
+        String token = admin.access();
+        var input = Map.of("prompt", "파도가 밀려오는 저녁 해변", "aspect", "9:16", "seconds", 30, "consent", true);
+        VEO_SUBMISSIONS.clear();
+        VEO_DONE.set(true);
+        VEO_VIDEO.set(movie("mp4", "8"));
+        try {
+            promptBudget(3 * 777);
+            expect(request("POST", path, input, token, null, false), 422);
+            assertThat(VEO_SUBMISSIONS).isEmpty();
+            promptBudget(4 * 777);
+            var creation = body(expect(request("POST", path, input, token, null, false), 202));
+            String id = creation.path("id").asText();
+            assertThat(creation.path("seconds").asInt()).isEqualTo(30);
+            assertThat(creation.path("totalScenes").asInt()).isEqualTo(4);
+            var finished = awaitPromptVideo(path, id, token);
+            assertThat(finished.path("status").asText()).isEqualTo("COMPLETED");
+            assertThat(finished.path("completedScenes").asInt()).isEqualTo(4);
+            assertThat(VEO_SUBMISSIONS).hasSize(4);
+            for (int i = 0; i < 4; i++) {
+                var request = json.readTree(VEO_SUBMISSIONS.get(i));
+                assertThat(request.path("instances").path(0).path("prompt").asText())
+                        .contains("shot " + (i + 1) + " of 4", "파도가 밀려오는 저녁 해변");
+                assertThat(request.path("parameters").path("aspectRatio").asText()).isEqualTo("9:16");
+            }
+            var response = http.send(HttpRequest.newBuilder(uri(path + "/" + id + "/download"))
+                    .header("Authorization", "Bearer " + token).GET().build(), HttpResponse.BodyHandlers.ofByteArray());
+            assertThat(response.statusCode()).isEqualTo(200);
+            var file = java.nio.file.Files.createTempFile(TEST_STORAGE, "sequence-", ".mp4");
+            java.nio.file.Files.write(file, response.body());
+            var metadata = inspectOutput(file);
+            assertThat(metadata.path("format").path("duration").asDouble())
+                    .isCloseTo(30, org.assertj.core.data.Offset.offset(0.08));
+            assertThat(metadata.path("streams").get(0).path("width").asInt()).isEqualTo(720);
+            assertThat(metadata.path("streams").get(0).path("height").asInt()).isEqualTo(1280);
+        } finally {
+            clearPromptBudget();
+        }
+    }
+
+    @Test
+    void failedSceneSubmissionDoesNotRepeatOrPublishPartialOutput() throws Exception {
+        String path = "/admin/shorts/prompt-videos";
+        String token = admin.access();
+        VEO_SUBMISSIONS.clear();
+        VEO_DONE.set(true);
+        VEO_VIDEO.set(movie("mp4", "8"));
+        VEO_FAILURE_AT.set(2);
+        promptBudget(4 * 777);
+        try {
+            var creation = body(expect(request("POST", path, Map.of("prompt", "봄", "aspect", "16:9", "seconds", 30,
+                    "consent", true), token, null, false), 202));
+            String id = creation.path("id").asText();
+            var failed = awaitPromptVideo(path, id, token);
+            assertThat(failed.path("status").asText()).isEqualTo("FAILED");
+            assertThat(failed.path("completedScenes").asInt()).isEqualTo(1);
+            assertThat(failed.path("errorCode").asText()).isEqualTo("PROVIDER_ERROR");
+            expect(request("GET", path + "/" + id + "/download", null, token, null, false), 404);
+            assertThat(VEO_SUBMISSIONS).hasSize(2);
+            assertThat(jdbc.queryForObject("select prompt_ciphertext is null from tb_prompt_video where id=?",
+                    Boolean.class, UUID.fromString(id))).isTrue();
+        } finally {
+            VEO_FAILURE_AT.set(0);
+            clearPromptBudget();
+        }
+    }
+
+    private void promptBudget(int newBudget) {
+        jdbc.update("""
+                update tb_service_settings set monthly_ai_budget_krw =
+                    (select coalesce(sum(reserved_krw),0)+? from tb_ai_edit_reservation)
+                """, newBudget);
+    }
+
+    private void clearPromptBudget() {
+        jdbc.update("update tb_service_settings set monthly_ai_budget_krw=0");
+        jdbc.update("delete from tb_ai_edit_reservation where reserved_krw in (777,3108)");
+    }
+
+    private JsonNode awaitPromptVideo(String path, String id, String token) throws Exception {
+        for (int attempt = 0; attempt < 100; attempt++) {
+            var items = body(expect(request("GET", path, null, token, null, false), 200)).path("items");
+            for (var item : items) {
+                if (id.equals(item.path("id").asText()) && List.of("COMPLETED", "FAILED").contains(item.path("status").asText())) {
+                    return item;
+                }
+            }
+            Thread.sleep(350);
+        }
+        throw new AssertionError("Prompt video did not reach a terminal state");
     }
 
     @Test

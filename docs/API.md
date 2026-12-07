@@ -124,4 +124,4 @@
 
 `GET /admin/media-reviews?page=0`은 관리자에게 차단 기록을 반환한다. `POST /admin/media-reviews/{id}/decision`은 `{approve,reason}`으로 재검토를 마친다. 재등록 승인은 회원·프로젝트·파일 해시가 일치하는 요청에 7일 내 한 번 적용되며, 차단 원본은 보관하지 않는다.
 
-관리자 Shorts Studio의 `POST /admin/shorts/projects/{id}/link`는 `{url,rightsConfirmed,moderationConsent}`로 출처 링크 또는 허용된 직접 원본을 등록한다. `GET /admin/shorts/prompt-videos`는 설정 상태와 본인 작업을, `POST`는 `{prompt,aspect,consent}`를 받아 202를 반환한다. 완료한 본인 작업은 `GET /admin/shorts/prompt-videos/{id}/download`로 내려받는다.
+관리자 Shorts Studio의 `POST /admin/shorts/projects/{id}/link`는 `{url,rightsConfirmed,moderationConsent}`로 출처 링크 또는 허용된 직접 원본을 등록한다. `GET /admin/shorts/prompt-videos`는 설정 상태와 본인 작업을, `POST`는 `{prompt,aspect,consent,seconds?}`를 받아 202를 반환한다. `seconds`는 8·30·45·60 중 하나이며 기본값은 8이다. 작업에는 `seconds,totalScenes,completedScenes`가 포함되고 장면을 연결할 때 상태는 `ASSEMBLING`이다. 완료한 본인 작업은 `GET /admin/shorts/prompt-videos/{id}/download`로 내려받는다.

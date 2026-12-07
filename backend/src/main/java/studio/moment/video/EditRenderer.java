@@ -9,6 +9,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
+import java.util.function.Function;
 import java.util.function.IntConsumer;
 import org.springframework.stereotype.Component;
 import studio.moment.common.ApiError;
@@ -35,6 +36,11 @@ class EditRenderer {
 
     Path render(UUID job, EditPlan plan, List<EditPlan.Source> sources, IntConsumer progress, Runnable checkActive)
             throws IOException, InterruptedException {
+        return render(job, plan, sources, storage::photo, progress, checkActive);
+    }
+
+    Path render(UUID job, EditPlan plan, List<EditPlan.Source> sources, Function<UUID, Path> inputPath,
+                IntConsumer progress, Runnable checkActive) throws IOException, InterruptedException {
         guard.requireDisk(reserve(plan));
         plan.validateSources(sources);
         Runnable monitor = () -> {
@@ -57,7 +63,7 @@ class EditRenderer {
             var scene = plan.scenes().get(i);
             String name = "scene-" + i;
             var sceneDir = Files.createDirectory(directory.resolve(name));
-            segment(plan, scene, files.get(scene.sourceId()), sceneDir, deadline, monitor);
+            segment(plan, scene, files.get(scene.sourceId()), inputPath.apply(scene.sourceId()), sceneDir, deadline, monitor);
             progress.accept(i + 1);
             concat.append("file ").append(name).append("/clip.mkv\nduration ")
                     .append(seconds(scene.length())).append('\n');
@@ -67,12 +73,11 @@ class EditRenderer {
         return directory.resolve("video.mp4");
     }
 
-    private void segment(EditPlan plan, EditPlan.Scene scene, EditPlan.Source source, Path dir, long deadline, Runnable monitor)
+    private void segment(EditPlan plan, EditPlan.Scene scene, EditPlan.Source source, Path input, Path dir, long deadline, Runnable monitor)
             throws IOException, InterruptedException {
         var args = ffmpeg();
         boolean photo = source.durationMs() == null;
         boolean originalAudio = !photo && source.audio() && plan.originalVolume() > 0;
-        var input = storage.photo(source.id());
         boolean heif = source.format().equals("heic");
         if (heif) input = inspector.heif(input, dir.resolve("still.jpg"), remaining(deadline), monitor);
         if (photo) {

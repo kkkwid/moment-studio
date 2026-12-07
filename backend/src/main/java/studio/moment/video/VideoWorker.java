@@ -20,7 +20,7 @@ import studio.moment.common.ApiError;
 
 @Component
 class VideoWorker {
-    private static final int WORKER_LOCK = 73610431;
+    static final int WORKER_LOCK = 73610431;
     private record Work(UUID id, UUID project, UUID owner, int seconds, VideoJobs.Aspect aspect, int count, String snapshot, boolean shorts) {}
 
     private final DataSource source;
@@ -164,7 +164,7 @@ class VideoWorker {
                 """, reason, id);
     }
 
-    private static boolean lock(Connection connection, String sql) throws SQLException {
+    static boolean lock(Connection connection, String sql) throws SQLException {
         try (var statement = connection.createStatement(); var rows = statement.executeQuery(sql)) {
             return rows.next() && rows.getBoolean(1);
         }
